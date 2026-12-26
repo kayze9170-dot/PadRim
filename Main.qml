@@ -13,11 +13,11 @@ ApplicationWindow {
     title: "PadRim"
     visible: true
     property var theme: ({})
-    color: theme.background || "#111518"
-    readonly property color ink: theme.foreground || "#e3e8eb"
-    readonly property color dim: Qt.tint(color, Qt.alpha(ink, 0.78))
-    readonly property color line: Qt.tint(color, Qt.alpha(ink, 0.17))
-    readonly property color panel: Qt.tint(color, Qt.alpha(ink, 0.048))
+    color: theme.background || "#161a22"
+    readonly property color ink: theme.foreground || "#edf0f6"
+    readonly property color dim: Qt.tint(color, Qt.alpha(ink, 0.73))
+    readonly property color line: Qt.tint(color, Qt.alpha(ink, 0.14))
+    readonly property color panel: Qt.tint(color, Qt.alpha(ink, 0.046))
     readonly property bool light: theme.mode === "light"
     readonly property var hues: light ? ["#00665b", "#985000", "#3557ad", "#7543aa"] : ["#69debd", "#f3bd73", "#88b4ff", "#c9a7ff"]
     readonly property var sides: ["right", "left", "bottom", "top"]
@@ -29,11 +29,12 @@ ApplicationWindow {
     property var config: backend.initial()
     property int side: 0
     property var zone: config.zones[sides[side]]
-    readonly property color accent: hues[0]
+    readonly property color accent: light ? "#51459d" : "#c5b8ff"
     readonly property color selectedColor: hues[side]
     readonly property color fieldColor: Qt.tint(color, Qt.alpha(ink, 0.09))
     readonly property bool compact: width < 980 || height < 680
-    readonly property int gutter: compact ? 18 : 28
+    readonly property int gutter: compact ? 16 : 24
+    readonly property int inset: compact ? 14 : 20
     readonly property var icons: ["off", "volume", "sun", "tracks", "pause"]
     property bool connecting: true
     font.family: "Adwaita Sans"
@@ -54,6 +55,13 @@ ApplicationWindow {
             result: ""
         })
     property var trails: []
+    property Item editorTrigger
+
+    function openZone(index, trigger) {
+        side = index;
+        editorTrigger = trigger;
+        zoneEditor.open();
+    }
     palette.window: color
     palette.windowText: ink
     palette.text: ink
@@ -118,6 +126,7 @@ ApplicationWindow {
     function apply() {
         if (saving)
             return;
+        zoneEditor.close();
         pendingSave = Object.assign({}, config, {
             path: devices[deviceIndex]?.path || config.path || "",
             identity: devices[deviceIndex]?.identity || config.identity || ""
@@ -146,6 +155,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: [StandardKey.Save]
+        context: Qt.ApplicationShortcut
         onActivated: win.apply()
     }
     Connections {
@@ -242,7 +252,8 @@ ApplicationWindow {
         }
         background: Rectangle {
             radius: 8
-            color: btn.primary ? win.accent : btn.hovered ? win.line : win.panel
+            color: btn.primary ? (btn.hovered ? Qt.tint(win.accent, Qt.alpha(win.ink, 0.16)) : win.accent)
+                : btn.hovered ? win.fieldColor : win.panel
             border.color: btn.visualFocus ? win.ink : btn.primary ? win.accent : win.line
             border.width: btn.visualFocus ? 2 : 1
             opacity: btn.down ? 0.7 : 1
@@ -394,6 +405,9 @@ ApplicationWindow {
         }
         contentItem: Txt {
             text: toggle.text
+            font.pixelSize: 13
+            rightPadding: toggle.endAligned ? 42 : 0
+            elide: Text.ElideRight
             leftPadding: toggle.endAligned ? 0 : 44
         }
     }
@@ -442,7 +456,7 @@ ApplicationWindow {
         if (y < area.contentY)
             area.contentY = Math.max(0, y - 12);
         if (y + item.height > area.contentY + scroll.height)
-            area.contentY = Math.min(area.contentHeight - scroll.height, y + item.height - scroll.height + 12);
+            area.contentY = Math.max(0, Math.min(area.contentHeight - scroll.height, y + item.height - scroll.height + 12));
     }
     component Divider: Rectangle {
         Layout.fillWidth: true
@@ -453,57 +467,58 @@ ApplicationWindow {
         font.pixelSize: 19
         font.weight: Font.DemiBold
     }
-    component EdgeTab: AbstractButton {
+    component ZoneButton: AbstractButton {
         id: tab
         required property int index
-        property bool chosen: win.side === index
-        Keys.onLeftPressed: {
-            win.side = (index + 3) % 4;
-            tabs.itemAt(win.side).forceActiveFocus(Qt.TabFocusReason);
-        }
-        Keys.onRightPressed: {
-            win.side = (index + 1) % 4;
-            tabs.itemAt(win.side).forceActiveFocus(Qt.TabFocusReason);
-        }
-        Layout.fillWidth: true
-        Layout.preferredWidth: 70
-        implicitHeight: 61
-        text: ["Справа", "Слева", "Снизу", "Сверху"][index]
-        Accessible.name: win.names[index]
-        Accessible.selected: chosen
-        onClicked: win.side = index
+        readonly property bool activeEdge: win.reading.edge === win.sides[index]
+        readonly property int actionIndex: win.actions.indexOf(win.config.zones[win.sides[index]].action)
+        readonly property color hue: actionIndex === 0 ? win.dim : win.hues[index]
+        implicitHeight: win.compact ? 46 : 54
+        text: win.names[index]
+        Accessible.name: text + " · " + win.titles[actionIndex]
+        onClicked: win.openZone(index, tab)
         background: Rectangle {
-            radius: 9
-            color: tab.chosen ? Qt.alpha(win.selectedColor, 0.11) : tab.hovered ? win.fieldColor : win.panel
-            border.color: tab.visualFocus ? win.ink : tab.chosen ? win.selectedColor : win.line
+            radius: 12
+            color: tab.activeEdge || tab.hovered ? Qt.tint(win.panel, Qt.alpha(tab.hue, 0.12)) : win.color
+            border.color: tab.visualFocus ? win.ink : tab.activeEdge || tab.hovered ? tab.hue : win.line
             border.width: tab.visualFocus ? 2 : 1
         }
-        contentItem: Column {
-            spacing: 6
-            topPadding: 10
+        contentItem: RowLayout {
+            spacing: 10
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 24
-                height: 17
-                radius: 4
-                color: "transparent"
-                border.color: tab.chosen ? win.selectedColor : win.dim
-                Rectangle {
-                    width: tab.index < 2 ? 4 : 16
-                    height: tab.index < 2 ? 11 : 4
-                    radius: 1.5
-                    x: tab.index === 0 ? 17 : tab.index === 1 ? 3 : 4
-                    y: tab.index === 2 ? 10 : 3
-                    color: parent.border.color
+                Layout.preferredWidth: win.compact ? 30 : 36
+                Layout.preferredHeight: width
+                radius: 8
+                color: Qt.alpha(tab.hue, 0.11)
+                Glyph {
+                    anchors.centerIn: parent
+                    tint: tab.hue
+                    symbol: win.icons[tab.actionIndex]
                 }
             }
-            Txt {
-                anchors.horizontalCenter: parent.horizontalCenter
-                font.pixelSize: 12
-                text: tab.text
-                color: tab.chosen ? win.selectedColor : win.ink
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 1
+                Txt {
+                    Layout.fillWidth: true
+                    text: tab.text
+                    elide: Text.ElideRight
+                    font.weight: Font.DemiBold
+                }
+                Txt {
+                    id: assignment
+                    Layout.fillWidth: true
+                    text: win.titles[tab.actionIndex]
+                    elide: Text.ElideRight
+                    font.pixelSize: 12
+                    color: tab.hue
+                }
             }
         }
+        leftPadding: win.compact ? 9 : 12
+        rightPadding: leftPadding
+        ToolTip.visible: hovered && assignment.truncated
+        ToolTip.text: Accessible.name
     }
 
     ColumnLayout {
@@ -514,20 +529,21 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.leftMargin: win.gutter
             Layout.rightMargin: win.gutter
-            Layout.preferredHeight: win.compact ? 66 : 78
+            Layout.preferredHeight: win.compact ? 62 : 72
             spacing: 12
             Rectangle {
                 width: 34
                 height: 28
                 radius: 8
-                color: win.accent
+                color: Qt.alpha(win.accent, 0.16)
                 Rectangle {
                     x: 5
                     y: 5
                     width: 24
                     height: 18
                     radius: 4
-                    color: win.color
+                    color: "transparent"
+                    border.color: win.accent
                     Rectangle {
                         x: 17
                         y: 3
@@ -575,11 +591,11 @@ ApplicationWindow {
                 implicitHeight: 38
                 Accessible.name: "Обновить список устройств"
                 ToolTip.text: "Обновить"
-                ToolTip.visible: hovered
+                ToolTip.visible: hovered || visualFocus
                 background: Rectangle {
                     radius: 8
-                    color: refresh.hovered ? win.fieldColor : "transparent"
-                    border.color: refresh.visualFocus ? win.accent : "transparent"
+                    color: refresh.hovered ? win.fieldColor : win.panel
+                    border.color: refresh.visualFocus ? win.accent : win.line
                 }
                 Row {
                     anchors.centerIn: parent
@@ -653,341 +669,370 @@ ApplicationWindow {
             }
         }
         Divider {}
-        TextEdit {
-            visible: !!text
-            text: win.errorText
+        Rectangle {
+            visible: !!win.errorText
             Layout.fillWidth: true
-            Layout.margins: 12
-            Layout.maximumHeight: 74
-            clip: true
-            readOnly: true
-            selectByMouse: true
-            wrapMode: TextEdit.Wrap
-            color: win.hues[1]
-            font.pixelSize: 14
-        }
-        RowLayout {
-            Layout.fillHeight: true
-            Layout.fillWidth: true
-            spacing: 0
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.margins: win.gutter
-                spacing: win.compact ? 12 : 20
-                RowLayout {
-                    Heading {
-                        text: "Тачпад"
-                        Layout.fillWidth: true
-                    }
-                    Rectangle {
-                        width: 7
-                        height: 7
-                        radius: 4
-                        color: win.online ? win.accent : win.hues[1]
-                    }
-                    Txt {
-                        text: win.online ? "Подключён" : win.connecting ? "Подключение…" : "Нет связи"
-                        font.pixelSize: 13
-                        color: win.dim
-                        Layout.leftMargin: 3
-                    }
-                }
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: 140
-                    Rectangle {
-                        id: pad
-                        width: Math.min(parent.width, parent.height * 1.69)
-                        height: width / 1.69
-                        anchors.centerIn: parent
-                        radius: 20
-                        color: win.panel
-                        border.color: Qt.alpha(win.ink, 0.3)
-                        Canvas {
-                            id: dots
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            onPaint: {
-                                let ctx = getContext("2d");
-                                ctx.reset();
-                                ctx.fillStyle = Qt.alpha(win.ink, 0.15);
-                                for (let x = width / 2 % 18; x < width; x += 18)
-                                    for (let y = height / 2 % 18; y < height; y += 18)
-                                        ctx.fillRect(x, y, 1.5, 1.5);
-                            }
-                            Connections {
-                                target: win
-                                function onInkChanged() {
-                                    dots.requestPaint();
-                                }
-                            }
-                        }
-                        Item {
-                            anchors.centerIn: parent
-                            width: 16
-                            height: 16
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: 15
-                                height: 1
-                                color: win.line
-                            }
-                            Rectangle {
-                                anchors.centerIn: parent
-                                height: 15
-                                width: 1
-                                color: win.line
-                            }
-                        }
-                        Repeater {
-                            model: 4
-                            delegate: Rectangle {
-                                id: strip
-                                required property int index
-                                property bool vertical: index < 2
-                                property var settings: win.config.zones[win.sides[index]]
-                                property bool selected: win.side === index
-                                property bool active: win.reading.edge === win.sides[index]
-                                property int actionIndex: win.actions.indexOf(settings.action)
-                                property color hue: actionIndex === 0 && !selected ? win.dim : win.hues[index]
-                                width: vertical ? (pad.width - 12) * settings.width / 100 : pad.width - 12
-                                height: vertical ? pad.height - 12 : (pad.height - 12) * settings.width / 100
-                                x: index === 0 ? pad.width - width - 6 : 6
-                                y: index === 2 ? pad.height - height - 6 : 6
-                                radius: Math.min(14, width / 2, height / 2)
-                                color: Qt.alpha(hue, active ? 0.36 : selected ? 0.20 : hit.containsMouse ? 0.16 : actionIndex === 0 ? 0.035 : 0.09)
-                                border.color: Qt.alpha(hue, selected || active ? 0.95 : hit.containsMouse ? 0.7 : 0.26)
-                                z: selected ? 2 : 1
-                                Glyph {
-                                    anchors.centerIn: parent
-                                    symbol: win.icons[strip.actionIndex]
-                                    tint: strip.hue
-                                    scale: Math.min(1, (strip.vertical ? strip.width : strip.height) / 24)
-                                }
-                                MouseArea {
-                                    id: hit
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.side = strip.index
-                                    ToolTip.visible: containsMouse
-                                    ToolTip.delay: 300
-                                    ToolTip.text: win.names[strip.index] + " · " + win.titles[strip.actionIndex]
-                                }
-                            }
-                        }
-                        Canvas {
-                            id: trace
-                            anchors.fill: parent
-                            z: 3
-                            onPaint: {
-                                let ctx = getContext("2d"), now = Date.now(), last = {};
-                                ctx.reset();
-                                for (let p of win.trails) {
-                                    let prev = last[p.key];
-                                    if (prev) {
-                                        ctx.strokeStyle = Qt.alpha(win.ink, Math.max(0, 1 - (now - p.t) / 800));
-                                        ctx.lineWidth = 3;
-                                        ctx.lineCap = "round";
-                                        ctx.beginPath();
-                                        ctx.moveTo(prev.x * width / 100, prev.y * height / 100);
-                                        ctx.lineTo(p.x * width / 100, p.y * height / 100);
-                                        ctx.stroke();
-                                    }
-                                    last[p.key] = p;
-                                }
-                                for (let p of win.reading.points) {
-                                    let x = p.x * width / 100, y = p.y * height / 100;
-                                    ctx.fillStyle = win.ink;
-                                    ctx.beginPath();
-                                    ctx.arc(x, y, 8, 0, 2 * Math.PI);
-                                    ctx.fill();
-                                    ctx.strokeStyle = win.ink;
-                                    ctx.lineWidth = 1.5;
-                                    ctx.beginPath();
-                                    ctx.arc(x, y, 13, 0, 2 * Math.PI);
-                                    ctx.stroke();
-                                }
-                            }
-                            Timer {
-                                id: fade
-                                interval: 17
-                                repeat: true
-                                onTriggered: {
-                                    let cutoff = Date.now() - 800;
-                                    while (win.trails.length && win.trails[0].t < cutoff)
-                                        win.trails.shift();
-                                    trace.requestPaint();
-                                    if (!win.trails.length)
-                                        fade.stop();
-                                }
-                            }
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Txt {
-                        text: win.reading.status
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        font.weight: Font.Medium
-                    }
-                    Txt {
-                        text: win.reading.result
-                        color: win.hues[Math.max(0, win.sides.indexOf(win.reading.edge))]
-                        font.weight: Font.DemiBold
-                    }
-                }
-                Divider {}
-                GridLayout {
-                    columns: 3
-                    rowSpacing: 7
-                    columnSpacing: 12
-                    Layout.fillWidth: true
-                    Repeater {
-                        model: ["Пальцев   " + win.reading.points.length, "Координата X", "Координата Y"]
-                        Txt {
-                            required property string modelData
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 100
-                            text: modelData
-                            color: win.dim
-                            font.pixelSize: 13
-                        }
-                    }
-                    ListView {
-                        Layout.columnSpan: 3
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: win.compact ? 45 : 54
-                        clip: true
-                        model: Math.max(1, win.reading.points.length)
-                        delegate: RowLayout {
-                            id: contactRow
-                            required property int index
-                            width: ListView.view.width
-                            height: win.compact ? 22 : 26
-                            spacing: 12
-                            property var point: win.reading.points[index]
-                            Repeater {
-                                model: ["", "x", "y"]
-                                Txt {
-                                    required property var modelData
-                                    required property int index
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 100
-                                    elide: Text.ElideRight
-                                    font.family: "Adwaita Mono"
-                                    font.pixelSize: win.compact ? 12 : 14
-                                    text: !contactRow.point ? "—" : !index ? "Палец " + (contactRow.index + 1) :
-                                        contactRow.point[modelData].toFixed(1) + "% (" + contactRow.point[index === 1 ? "rawX" : "rawY"] + ")"
-                                }
-                            }
-                        }
-                        ScrollBar.vertical: ScrollBar {}
-                    }
+            Layout.leftMargin: win.gutter
+            Layout.rightMargin: win.gutter
+            Layout.topMargin: 8
+            implicitHeight: Math.min(56, errorMessage.implicitHeight + 12)
+            radius: 9
+            color: Qt.tint(win.panel, Qt.alpha(win.hues[1], 0.09))
+            border.color: Qt.alpha(win.hues[1], 0.36)
+            ScrollView {
+                id: errorScroll
+                anchors.fill: parent
+                anchors.margins: 6
+                leftPadding: 5
+                rightPadding: 5
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: errorMessage.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                TextEdit {
+                    id: errorMessage
+                    width: errorScroll.availableWidth
+                    text: win.errorText
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    color: win.hues[1]
+                    font.pixelSize: 13
+                    Accessible.name: text
                 }
             }
+        }
+        Rectangle {
+            id: map
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.leftMargin: win.gutter
+            Layout.rightMargin: win.gutter
+            Layout.topMargin: 10
+            radius: 19
+            border.color: win.line
+            color: win.panel
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.tint(win.panel, Qt.alpha(win.accent, 0.045)) }
+                GradientStop { position: 1; color: win.panel }
+            }
+
+            function zoneButton(index) {
+                return [east, west, south, north][index];
+            }
+
+            Heading {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.margins: win.inset
+                text: "Карта жестов"
+            }
+            Row {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: win.inset
+                spacing: 7
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 7
+                    height: 7
+                    radius: 4
+                    color: win.online ? win.hues[0] : win.connecting ? win.dim : win.hues[1]
+                }
+                Txt {
+                    text: win.online ? "Подключён" : win.connecting ? "Подключение…" : "Нет связи"
+                    font.pixelSize: 13
+                    color: win.dim
+                }
+            }
+
             Rectangle {
-                width: 1
-                Layout.fillHeight: true
+                anchors.centerIn: pad
+                width: pad.width + 16
+                height: pad.height + 16
+                radius: 26
+                color: "transparent"
+                border.color: win.line
+            }
+            Rectangle {
+                anchors.left: west.right
+                anchors.right: pad.left
+                anchors.verticalCenter: pad.verticalCenter
+                height: 1
                 color: win.line
             }
             Rectangle {
-                Layout.preferredWidth: win.compact ? 326 : 374
-                Layout.fillHeight: true
-                color: Qt.alpha(win.ink, 0.025)
-                ScrollView {
-                    id: scroll
+                anchors.left: pad.right
+                anchors.right: east.left
+                anchors.verticalCenter: pad.verticalCenter
+                height: 1
+                color: win.line
+            }
+            Rectangle {
+                anchors.top: north.bottom
+                anchors.bottom: pad.top
+                anchors.horizontalCenter: pad.horizontalCenter
+                width: 1
+                color: win.line
+            }
+            Rectangle {
+                anchors.top: pad.bottom
+                anchors.bottom: south.top
+                anchors.horizontalCenter: pad.horizontalCenter
+                width: 1
+                color: win.line
+            }
+
+            Rectangle {
+                id: pad
+                width: Math.min(560, parent.width - west.width - east.width - 72,
+                    (parent.height - north.height - south.height - 44) * 1.69)
+                height: width / 1.69
+                anchors.centerIn: parent
+                radius: 20
+                color: win.fieldColor
+                border.color: win.line
+                Canvas {
+                    id: dots
                     anchors.fill: parent
-                    clip: true
-                    contentWidth: availableWidth
-                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                    ColumnLayout {
-                        id: settingsColumn
-                        width: scroll.availableWidth - 2 * win.gutter
-                        x: win.gutter
-                        spacing: win.compact ? 10 : 15
-                        Item {
-                            height: win.gutter - parent.spacing
-                        }
-                        Heading {
-                            text: "Настройки зоны"
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            Repeater {
-                                id: tabs
-                                model: 4
-                                EdgeTab {}
-                            }
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 7
-                            Txt {
-                                text: "Действие"
-                                color: win.dim
-                                font.pixelSize: 13
-                            }
-                            Choice {
-                                Layout.fillWidth: true
-                                model: win.titles
-                                currentIndex: win.actions.indexOf(win.zone.action)
-                                symbol: win.icons[currentIndex] || ""
-                                Accessible.name: "Действие"
-                                onActivated: i => win.edit("action", win.actions[i])
-                            }
-                        }
-                        Divider {}
-                        Tune {
-                            caption: "Ширина зоны"
-                            field: "width"
-                            low: 2
-                            high: 35
-                        }
-                        Tune {
-                            caption: "Порог движения"
-                            field: "threshold"
-                            high: 30
-                        }
-                        Tune {
-                            caption: "Время распознавания"
-                            field: "timeout"
-                            suffix: " мс"
-                            low: 50
-                            high: 1000
-                            increment: 10
-                        }
-                        Divider {
-                            visible: win.analog || win.zone.action === "tracks"
-                        }
-                        Toggle {
-                            visible: win.analog
-                            text: "Пошаговый режим"
-                            checked: win.zone.stepped
-                            onClicked: win.edit("stepped", checked)
-                        }
-                        Tune {
-                            visible: win.analog && win.zone.stepped
-                            caption: "Шаг"
-                            field: "step"
-                            high: 30
-                        }
-                        Toggle {
-                            visible: win.analog || win.zone.action === "tracks"
-                            text: "Инверсия направления"
-                            checked: win.zone.invert
-                            onClicked: win.edit("invert", checked)
-                        }
-                        Item {
-                            height: 8
+                    anchors.margins: 14
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onPaint: {
+                        let ctx = getContext("2d");
+                        ctx.reset();
+                        ctx.fillStyle = Qt.alpha(win.ink, 0.15);
+                        for (let x = width / 2 % 18; x < width; x += 18)
+                            for (let y = height / 2 % 18; y < height; y += 18)
+                                ctx.fillRect(x, y, 1.5, 1.5);
+                    }
+                    Connections {
+                        target: win
+                        function onInkChanged() {
+                            dots.requestPaint();
                         }
                     }
+                }
+                Item {
+                    anchors.centerIn: parent
+                    width: 16
+                    height: 16
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 15
+                        height: 1
+                        color: win.line
+                    }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        height: 15
+                        width: 1
+                        color: win.line
+                    }
+                }
+                Repeater {
+                    model: 4
+                    delegate: Rectangle {
+                        id: strip
+                        required property int index
+                        property bool vertical: index < 2
+                        property var settings: win.config.zones[win.sides[index]]
+                        property bool selected: zoneEditor.opened && win.side === index
+                        property bool active: win.reading.edge === win.sides[index]
+                        property int actionIndex: win.actions.indexOf(settings.action)
+                        property color hue: actionIndex === 0 && !selected ? win.dim : win.hues[index]
+                        width: vertical ? (pad.width - 12) * settings.width / 100 : pad.width - 12
+                        height: vertical ? pad.height - 12 : (pad.height - 12) * settings.width / 100
+                        x: index === 0 ? pad.width - width - 6 : 6
+                        y: index === 2 ? pad.height - height - 6 : 6
+                        radius: Math.min(14, width / 2, height / 2)
+                        color: Qt.alpha(hue, active ? 0.36 : selected ? 0.20 : hit.containsMouse ? 0.16 : actionIndex === 0 ? 0.035 : 0.09)
+                        border.color: Qt.alpha(hue, selected || active ? 0.95 : hit.containsMouse ? 0.7 : 0.26)
+                        z: selected ? 2 : 1
+                        Glyph {
+                            anchors.centerIn: parent
+                            symbol: win.icons[strip.actionIndex]
+                            tint: strip.hue
+                            scale: Math.min(1, (strip.vertical ? strip.width : strip.height) / 24)
+                        }
+                        MouseArea {
+                            id: hit
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: win.openZone(strip.index, map.zoneButton(strip.index))
+                            ToolTip.visible: containsMouse
+                            ToolTip.delay: 300
+                            ToolTip.text: win.names[strip.index] + " · " + win.titles[strip.actionIndex]
+                        }
+                    }
+                }
+                Canvas {
+                    id: trace
+                    anchors.fill: parent
+                    z: 3
+                    onPaint: {
+                        let ctx = getContext("2d"), now = Date.now(), last = {};
+                        ctx.reset();
+                        for (let p of win.trails) {
+                            let prev = last[p.key];
+                            if (prev) {
+                                ctx.strokeStyle = Qt.alpha(win.ink, Math.max(0, 1 - (now - p.t) / 800));
+                                ctx.lineWidth = 3;
+                                ctx.lineCap = "round";
+                                ctx.beginPath();
+                                ctx.moveTo(prev.x * width / 100, prev.y * height / 100);
+                                ctx.lineTo(p.x * width / 100, p.y * height / 100);
+                                ctx.stroke();
+                            }
+                            last[p.key] = p;
+                        }
+                        for (let p of win.reading.points) {
+                            let x = p.x * width / 100, y = p.y * height / 100;
+                            ctx.fillStyle = win.ink;
+                            ctx.beginPath();
+                            ctx.arc(x, y, 8, 0, 2 * Math.PI);
+                            ctx.fill();
+                            ctx.strokeStyle = win.ink;
+                            ctx.lineWidth = 1.5;
+                            ctx.beginPath();
+                            ctx.arc(x, y, 13, 0, 2 * Math.PI);
+                            ctx.stroke();
+                        }
+                    }
+                    Timer {
+                        id: fade
+                        interval: 17
+                        repeat: true
+                        onTriggered: {
+                            let cutoff = Date.now() - 800;
+                            while (win.trails.length && win.trails[0].t < cutoff)
+                                win.trails.shift();
+                            trace.requestPaint();
+                            if (!win.trails.length)
+                                fade.stop();
+                        }
+                    }
+                }
+            }
+
+            ZoneButton {
+                id: north
+                index: 3
+                width: 204
+                anchors.bottom: pad.top
+                anchors.bottomMargin: 16
+                anchors.horizontalCenter: pad.horizontalCenter
+            }
+            ZoneButton {
+                id: west
+                index: 1
+                width: win.compact ? 160 : 174
+                anchors.right: pad.left
+                anchors.rightMargin: 16
+                anchors.verticalCenter: pad.verticalCenter
+            }
+            ZoneButton {
+                id: east
+                index: 0
+                width: west.width
+                anchors.left: pad.right
+                anchors.leftMargin: 16
+                anchors.verticalCenter: pad.verticalCenter
+            }
+            ZoneButton {
+                id: south
+                index: 2
+                width: north.width
+                anchors.top: pad.bottom
+                anchors.topMargin: 16
+                anchors.horizontalCenter: pad.horizontalCenter
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: win.gutter + win.inset
+            Layout.rightMargin: win.gutter + win.inset
+            Layout.topMargin: 8
+            Layout.bottomMargin: 8
+            Layout.preferredHeight: win.compact ? 49 : 56
+            spacing: 20
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Glyph {
+                    symbol: "pulse"
+                    tint: win.accent
+                }
+                Txt {
+                    text: win.reading.status
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.weight: Font.Medium
+                    ToolTip.visible: truncated && statusHover.hovered
+                    ToolTip.text: text
+                    HoverHandler {
+                        id: statusHover
+                    }
+                }
+                Txt {
+                    text: win.reading.result
+                    Layout.maximumWidth: parent.width * 0.55
+                    elide: Text.ElideRight
+                    color: win.hues[Math.max(0, win.sides.indexOf(win.reading.edge))]
+                    font.weight: Font.DemiBold
+                    ToolTip.visible: truncated && resultHover.hovered
+                    ToolTip.text: text
+                    HoverHandler {
+                        id: resultHover
+                    }
+                }
+            }
+            GridLayout {
+                columns: 3
+                Layout.preferredWidth: win.compact ? 370 : 440
+                rowSpacing: 7
+                columnSpacing: 12
+                Repeater {
+                    model: ["Пальцев   " + win.reading.points.length, "Координата X", "Координата Y"]
+                    Txt {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 100
+                        text: modelData
+                        color: win.dim
+                        font.pixelSize: 13
+                    }
+                }
+                ListView {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(count, 2) * (win.compact ? 22 : 26)
+                    clip: true
+                    model: Math.max(1, win.reading.points.length)
+                    delegate: RowLayout {
+                        id: contactRow
+                        required property int index
+                        width: ListView.view.width
+                        height: win.compact ? 22 : 26
+                        spacing: 12
+                        property var point: win.reading.points[index]
+                        Repeater {
+                            model: ["", "x", "y"]
+                            Txt {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 100
+                                elide: Text.ElideRight
+                                font.family: "Adwaita Mono"
+                                font.pixelSize: win.compact ? 12 : 14
+                                text: !contactRow.point ? "—" : !index ? "Палец " + (contactRow.index + 1) :
+                                    contactRow.point[modelData].toFixed(1) + "% (" + contactRow.point[index === 1 ? "rawX" : "rawY"] + ")"
+                            }
+                        }
+                    }
+                    ScrollBar.vertical: ScrollBar {}
                 }
             }
         }
@@ -1047,6 +1092,133 @@ ApplicationWindow {
                 text: "Применить"
                 primary: true
                 onClicked: win.apply()
+            }
+        }
+    }
+
+    Popup {
+        id: zoneEditor
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 400
+        height: Math.min(win.height - 2 * win.gutter,
+            editorHeader.implicitHeight + settingsColumn.implicitHeight + 2 * padding + spacing)
+        padding: 18
+        spacing: 12
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: {
+            let area = scroll.contentItem as Flickable;
+            if (area)
+                area.contentY = area.originY;
+            actionChoice.forceActiveFocus(Qt.TabFocusReason);
+        }
+        onClosed: {
+            if (win.editorTrigger)
+                win.editorTrigger.forceActiveFocus(Qt.TabFocusReason);
+        }
+        background: Rectangle {
+            radius: 17
+            color: win.color
+            border.color: win.line
+        }
+        Overlay.modal: Rectangle {
+            color: Qt.rgba(0, 0, 0, 0.51)
+        }
+        contentItem: ColumnLayout {
+            Accessible.role: Accessible.Dialog
+            Accessible.name: win.names[win.side]
+            spacing: zoneEditor.spacing
+            RowLayout {
+                id: editorHeader
+                Glyph {
+                    symbol: win.icons[win.actions.indexOf(win.zone.action)]
+                    tint: win.selectedColor
+                }
+                Heading {
+                    Layout.fillWidth: true
+                    text: win.names[win.side]
+                }
+                Cmd {
+                    text: "Готово"
+                    onClicked: zoneEditor.close()
+                }
+            }
+            ScrollView {
+                id: scroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id: settingsColumn
+                    width: scroll.availableWidth
+                    spacing: win.compact ? 8 : 11
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 7
+                        Txt {
+                            text: "Действие"
+                            color: win.dim
+                            font.pixelSize: 13
+                        }
+                        Choice {
+                            id: actionChoice
+                            Layout.fillWidth: true
+                            model: win.titles
+                            currentIndex: win.actions.indexOf(win.zone.action)
+                            symbol: win.icons[currentIndex] || ""
+                            Accessible.name: "Действие"
+                            onActivated: i => win.edit("action", win.actions[i])
+                        }
+                    }
+                    Divider {}
+                    Tune {
+                        caption: "Ширина зоны"
+                        field: "width"
+                        low: 2
+                        high: 35
+                    }
+                    Tune {
+                        caption: "Порог движения"
+                        field: "threshold"
+                        high: 30
+                    }
+                    Tune {
+                        caption: "Время распознавания"
+                        field: "timeout"
+                        suffix: " мс"
+                        low: 50
+                        high: 1000
+                        increment: 10
+                    }
+                    Divider {
+                        visible: win.analog || win.zone.action === "tracks"
+                    }
+                    Toggle {
+                        visible: win.analog
+                        text: "Пошаговый режим"
+                        checked: win.zone.stepped
+                        onClicked: win.edit("stepped", checked)
+                    }
+                    Tune {
+                        visible: win.analog && win.zone.stepped
+                        caption: "Шаг"
+                        field: "step"
+                        high: 30
+                    }
+                    Toggle {
+                        visible: win.analog || win.zone.action === "tracks"
+                        text: "Инверсия направления"
+                        checked: win.zone.invert
+                        onClicked: win.edit("invert", checked)
+                    }
+                    Item {
+                        Layout.preferredHeight: win.inset - settingsColumn.spacing
+                    }
+                }
             }
         }
     }
