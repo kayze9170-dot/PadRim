@@ -23,18 +23,30 @@ jobs:
           uv sync --locked
       - name: Test touchpad framing and gesture actions
         run: uv run --locked python -m unittest test_windows test_edges
+      - name: Start the application from source
+        env:
+          QT_QUICK_BACKEND: software
+        run: uv run --locked python gui.py --smoke-test
       - name: Build the portable application
         run: >-
           uv run --locked --with pyinstaller pyinstaller --noconfirm --clean --windowed
           --name PadRim --add-data "Main.qml:."
+          --runtime-hook .github/windows-smoke-log.py
           --hidden-import PySide6.QtQuick
           --hidden-import PySide6.QtQuickControls2
           --hidden-import PySide6.QtSvg gui.py
       - name: Start the packaged application
+        env:
+          QT_QUICK_BACKEND: software
         shell: pwsh
         run: |
+          $env:PADRIM_SMOKE_LOG = Join-Path $PWD "padrim-smoke.log"
           $app = Start-Process -FilePath "dist/PadRim/PadRim.exe" -ArgumentList "--smoke-test" -PassThru
-          if (-not $app.WaitForExit(30000)) {
+          $exited = $app.WaitForExit(30000)
+          if (Test-Path $env:PADRIM_SMOKE_LOG) {
+            Get-Content $env:PADRIM_SMOKE_LOG
+          }
+          if (-not $exited) {
             $app.Kill()
             throw "PadRim did not finish the startup smoke test."
           }

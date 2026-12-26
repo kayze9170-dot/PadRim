@@ -9,7 +9,7 @@ from threading import Thread
 from tempfile import NamedTemporaryFile
 
 import tomli
-from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -243,6 +243,8 @@ class Backend(QObject):
 
 def main():
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    if "--smoke-test" in sys.argv and sys.stderr is not None:
+        qInstallMessageHandler(lambda _level, _context, message: print(message, file=sys.stderr))
     app = QGuiApplication(sys.argv)
     app.setApplicationName("PadRim")
     backend = Backend()
@@ -289,4 +291,11 @@ def run_window(app, engine, backend):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        if sys.stderr is not None:
+            import traceback
+
+            traceback.print_exc()
+        sys.exit(1)
