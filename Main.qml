@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
 
 ApplicationWindow {
     id: win
@@ -12,13 +11,14 @@ ApplicationWindow {
     minimumHeight: 590
     title: "PadRim"
     visible: true
-    property var theme: ({})
-    color: theme.background || "#161a22"
-    readonly property color ink: theme.foreground || "#edf0f6"
+    property var systemTheme: ({})
+    property string themePreference: "system"
+    readonly property bool light: (themePreference === "system" ? systemTheme.mode : themePreference) === "light"
+    color: (themePreference === "system" && systemTheme.background) || (light ? "#f5f3fa" : "#161a22")
+    readonly property color ink: (themePreference === "system" && systemTheme.foreground) || (light ? "#222130" : "#edf0f6")
     readonly property color dim: Qt.tint(color, Qt.alpha(ink, 0.73))
     readonly property color line: Qt.tint(color, Qt.alpha(ink, 0.14))
     readonly property color panel: Qt.tint(color, Qt.alpha(ink, 0.046))
-    readonly property bool light: theme.mode === "light"
     readonly property var hues: light ? ["#00665b", "#985000", "#3557ad", "#7543aa"] : ["#69debd", "#f3bd73", "#88b4ff", "#c9a7ff"]
     readonly property var sides: ["right", "left", "bottom", "top"]
     readonly property var names: ["Правый край", "Левый край", "Нижний край", "Верхний край"]
@@ -137,6 +137,7 @@ ApplicationWindow {
         backend.apply(JSON.stringify(pendingSave), autoStart);
     }
     Component.onCompleted: {
+        themePreference = backend.loadThemePreference();
         backend.refresh_theme();
         config = backend.load();
         autoStart = backend.startupEnabled();
@@ -182,7 +183,7 @@ ApplicationWindow {
             win.deviceIndex = -1;
         }
         function onColors(value) {
-            win.theme = value;
+            win.systemTheme = value;
         }
         function onState(connected, message) {
             if (connected && !win.online) {
@@ -412,31 +413,39 @@ ApplicationWindow {
         }
     }
 
-    component Glyph: Shape {
+    component Glyph: Item {
         id: glyph
         property string symbol
         property color tint: win.ink
         implicitWidth: 20
         implicitHeight: 20
         readonly property var paths: ({
-                chevron: "M5 8 L10 13 L15 8",
-                refresh: "M16.5 8 A7 7 0 1 0 16 14 M16.5 3 L16.5 8 L11.5 8",
-                volume: "M2 7 L5 7 L10 3 L10 17 L5 13 L2 13 Z M13 7 Q16 10 13 13 M16 4 Q21 10 16 16",
-                sun: "M14 10 A4 4 0 1 1 6 10 A4 4 0 1 1 14 10 M10 1 L10 3 M10 17 L10 19 M1 10 L3 10 M17 10 L19 10 M3.6 3.6 L5 5 M15 15 L16.4 16.4 M3.6 16.4 L5 15 M15 5 L16.4 3.6",
-                tracks: "M3 4 L3 16 M7 4 L14 10 L7 16 Z M17 4 L17 16",
-                pause: "M4 4 L12 10 L4 16 Z M15 4 L15 16 M18 4 L18 16",
-                off: "M18 10 A8 8 0 1 1 2 10 A8 8 0 1 1 18 10 M4.5 4.5 L15.5 15.5",
-                pulse: "M1 10 L5 10 L8 3 L12 17 L15 10 L19 10",
-                play: "M5 3 L16 10 L5 17 Z"
+                chevron: "M6 9l6 6 6-6",
+                refresh: "M20 7v5h-5 M20 12a8 8 0 1 0-2.3 5.7",
+                volume: "M3 9v6h4l5 4V5L7 9H3z M15 9a4.2 4.2 0 0 1 0 6 M18 6a8.5 8.5 0 0 1 0 12",
+                sun: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0z M12 2.5v2 M12 19.5v2 M2.5 12h2 M19.5 12h2 M5.3 5.3l1.4 1.4 M17.3 17.3l1.4 1.4 M5.3 18.7l1.4-1.4 M17.3 6.7l1.4-1.4",
+                tracks: "M5 6v12l10-6z M18.5 6v12",
+                pause: "M4 6v12l9-6z M16.5 6v12 M20.5 6v12",
+                off: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0z M6 6l12 12",
+                pulse: "M2 12h5l3-7 4 14 3-7h5",
+                play: "M6 4.5v15L19 12z",
+                theme: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0z M12 3.5v17 M12 19l6-6 M12 14l6.3-6.3 M12 9l3.8-3.8"
             })
-        ShapePath {
-            strokeWidth: 1.65
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
-            strokeColor: glyph.tint
-            fillColor: "transparent"
-            PathSvg {
-                path: glyph.paths[glyph.symbol] || ""
+        Image {
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            // Supersample the strokes for small icons on the software renderer.
+            sourceSize.width: Math.max(1, Math.ceil(width * 2))
+            sourceSize.height: Math.max(1, Math.ceil(height * 2))
+            source: {
+                let path = glyph.paths[glyph.symbol];
+                if (!path)
+                    return "";
+                let svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+                    + '<path fill="none" stroke="' + glyph.tint + '" stroke-width="1.9"'
+                    + ' stroke-linecap="round" stroke-linejoin="round" d="' + path + '"/></svg>';
+                return "data:image/svg+xml," + encodeURIComponent(svg);
             }
         }
     }
@@ -466,6 +475,17 @@ ApplicationWindow {
     component Heading: Txt {
         font.pixelSize: 19
         font.weight: Font.DemiBold
+    }
+    component ThemeOption: MenuItem {
+        required property string preference
+        checkable: true
+        autoExclusive: true
+        checked: win.themePreference === preference
+        onTriggered: {
+            win.themePreference = preference;
+            if (!win.backend.saveThemePreference(preference))
+                win.notice = "Не удалось сохранить тему";
+        }
     }
     component ZoneButton: AbstractButton {
         id: tab
@@ -667,6 +687,40 @@ ApplicationWindow {
                     }
                 }
             }
+            AbstractButton {
+                id: themeButton
+                implicitWidth: 38
+                implicitHeight: 38
+                Accessible.name: "Тема оформления"
+                ToolTip.text: Accessible.name
+                ToolTip.visible: !themeMenu.visible && (hovered || visualFocus)
+                background: Rectangle {
+                    radius: 8
+                    color: themeButton.hovered || themeMenu.visible ? win.fieldColor : win.panel
+                    border.color: themeButton.visualFocus ? win.accent : win.line
+                }
+                Glyph {
+                    anchors.centerIn: parent
+                    symbol: "theme"
+                    tint: win.ink
+                }
+                onClicked: themeMenu.open()
+                Menu {
+                    id: themeMenu
+                    x: themeButton.width - width
+                    y: themeButton.height + 6
+                    width: 164
+                    background: Rectangle {
+                        radius: 8
+                        color: win.panel
+                        border.color: win.line
+                    }
+                    ThemeOption { text: "Системная"; preference: "system" }
+                    ThemeOption { text: "Светлая"; preference: "light" }
+                    ThemeOption { text: "Тёмная"; preference: "dark" }
+                    onClosed: themeButton.forceActiveFocus(Qt.PopupFocusReason)
+                }
+            }
         }
         Divider {}
         Rectangle {
@@ -853,7 +907,8 @@ ApplicationWindow {
                             anchors.centerIn: parent
                             symbol: win.icons[strip.actionIndex]
                             tint: strip.hue
-                            scale: Math.min(1, (strip.vertical ? strip.width : strip.height) / 24)
+                            width: Math.min(20, (strip.vertical ? strip.width : strip.height) * 0.83)
+                            height: width
                         }
                         MouseArea {
                             id: hit
@@ -871,6 +926,12 @@ ApplicationWindow {
                     id: trace
                     anchors.fill: parent
                     z: 3
+                    Connections {
+                        target: win
+                        function onInkChanged() {
+                            trace.requestPaint();
+                        }
+                    }
                     onPaint: {
                         let ctx = getContext("2d"), now = Date.now(), last = {};
                         ctx.reset();

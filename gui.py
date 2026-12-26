@@ -10,7 +10,7 @@ from threading import Thread
 from tempfile import NamedTemporaryFile
 
 import tomli
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -21,6 +21,7 @@ from touchpad import discover
 import autostart
 
 THEME = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
+THEME_PREFERENCES = ("system", "light", "dark")
 
 
 def save(data):
@@ -55,6 +56,9 @@ class Backend(QObject):
         self.last_state = None
         self.devices = []
         self.pending = None
+        self.ui_settings = QSettings(
+            str(CONFIG.with_name("ui.ini")), QSettings.Format.IniFormat, self
+        )
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(17)
@@ -66,9 +70,25 @@ class Backend(QObject):
     @Slot()
     def refresh_theme(self):
         current = palette()
+        if not current.get("mode"):
+            if QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Light:
+                current["mode"] = "light"
         if current != self.theme:
             self.theme = current
             self.colors.emit(current)
+
+    @Slot(result=str)
+    def loadThemePreference(self):
+        preference = self.ui_settings.value("theme", "system", type=str)
+        return preference if preference in THEME_PREFERENCES else "system"
+
+    @Slot(str, result=bool)
+    def saveThemePreference(self, preference):
+        if preference not in THEME_PREFERENCES:
+            return False
+        self.ui_settings.setValue("theme", preference)
+        self.ui_settings.sync()
+        return self.ui_settings.status() == QSettings.Status.NoError
 
     @Slot(result="QVariantMap")
     def initial(self):
