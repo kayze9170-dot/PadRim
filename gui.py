@@ -1,6 +1,5 @@
 """PadRim desktop settings and live touchpad diagnostics."""
 
-import fcntl
 import json
 import os
 import sys
@@ -10,15 +9,22 @@ from threading import Thread
 from tempfile import NamedTemporaryFile
 
 import tomli
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
 from gesture import defaults
-from reader import Reader
+from locale_text import english_text
 from settings import CONFIG, validate
-from touchpad import discover
-import autostart
+
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    from windows_input import WindowsInput
+else:
+    import fcntl
+    import autostart
+    from reader import Reader
+    from touchpad import discover
 
 THEME = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
 THEME_PREFERENCES = ("system", "light", "dark")
@@ -56,6 +62,7 @@ class Backend(QObject):
         self.last_state = None
         self.devices = []
         self.pending = None
+        self.windows_input = WindowsInput() if WINDOWS else None
         self.ui_settings = QSettings(
             str(CONFIG.with_name("ui.ini")), QSettings.Format.IniFormat, self
         )
@@ -90,6 +97,26 @@ class Backend(QObject):
         self.ui_settings.sync()
         return self.ui_settings.status() == QSettings.Status.NoError
 
+    @Slot(result=str)
+    def loadLanguage(self):
+        return "en" if self.ui_settings.value("language", "ru", type=str) == "en" else "ru"
+
+    @Slot(str, result=bool)
+    def saveLanguage(self, language):
+        if language not in ("ru", "en"):
+            return False
+        self.ui_settings.setValue("language", language)
+        self.ui_settings.sync()
+        return self.ui_settings.status() == QSettings.Status.NoError
+
+    @Slot(str, result=str)
+    def englishText(self, text):
+        return english_text(text)
+
+    @Slot(result=bool)
+    def supportsLinuxOptions(self):
+        return not WINDOWS
+
     @Slot(result="QVariantMap")
     def initial(self):
         return dict(zones=defaults(), exclusive=False)
@@ -108,7 +135,7 @@ class Backend(QObject):
 
     @Slot(result=bool)
     def startupEnabled(self):
-        return autostart.enabled()
+        return not WINDOWS and autostart.enabled()
 
     @Slot(str, bool)
     def apply(self, settings, wanted):
@@ -120,7 +147,7 @@ class Backend(QObject):
             message = ""
             try:
                 data = validate(json.loads(settings))
-                if wanted or autostart.enabled():
+                if not WINDOWS and (wanted or autostart.enabled()):
                     autostart.configure(wanted, data)
                 save(data)
             except (
@@ -134,14 +161,14 @@ class Backend(QObject):
                 message = f"Не удалось сохранить настройки. {error}"
             finally:
                 self.saving = False
-                self.saved.emit(message, autostart.enabled())
+                self.saved.emit(message, self.startupEnabled())
 
         self.save_thread = Thread(target=commit, name="PadRim settings", daemon=False)
         self.save_thread.start()
 
     @Slot(result="QVariantList")
     def scan(self):
-        self.devices = list(discover())
+        self.devices = list(self.windows_input.discover() if WINDOWS else discover())
         return [
             dict(
                 name=pad.name,
@@ -182,7 +209,10 @@ class Backend(QObject):
         if self.pending:
             pad, settings, control = self.pending
             self.pending = None
-            self.reader = Reader(pad.path, settings, control, pad)
+            if WINDOWS:
+                self.reader = self.windows_input.reader(pad, settings, control)
+            else:
+                self.reader = Reader(pad.path, settings, control, pad)
             self.reader.start()
         if not self.reader:
             return
@@ -194,6 +224,8 @@ class Backend(QObject):
                 self.disconnected.emit()
             self.state.emit(False, error)
             return
+        if WINDOWS:
+            self.reader.tick()
         state = self.reader.connected, self.reader.error
         if state != self.last_state:
             self.last_state = state
@@ -218,6 +250,11 @@ def main():
     engine.setInitialProperties({"backend": backend})
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", str(CONFIG.parent)))
     runtime.mkdir(parents=True, exist_ok=True)
+    if WINDOWS:
+        lock = QLockFile(str(runtime / "padrim-win.lock"))
+        if not lock.tryLock():
+            return 0
+        return run_window(app, engine, backend)
     with (runtime / "padrim-window.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -226,18 +263,29 @@ def main():
         if autostart.managed():
             autostart.systemctl("stop", autostart.UNIT.name)
         try:
-            engine.load(str(Path(__file__).with_name("Main.qml")))
-            if not engine.rootObjects():
-                return 1
-            return app.exec()
+            return run_window(app, engine, backend)
         finally:
-            backend.close()
-            if backend.reader:
-                backend.reader.join()
-            if backend.save_thread:
-                backend.save_thread.join()
             if autostart.enabled():
                 autostart.systemctl("start", autostart.UNIT.name)
+
+
+def run_window(app, engine, backend):
+    try:
+        engine.load(str(Path(__file__).with_name("Main.qml")))
+        if not engine.rootObjects():
+            return 1
+        if "--smoke-test" in sys.argv:
+            if WINDOWS and backend.windows_input.error:
+                print(backend.windows_input.error, file=sys.stderr)
+                return 1
+            QTimer.singleShot(500, app.quit)
+        return app.exec()
+    finally:
+        backend.close()
+        if backend.reader:
+            backend.reader.join()
+        if backend.save_thread:
+            backend.save_thread.join()
 
 
 if __name__ == "__main__":

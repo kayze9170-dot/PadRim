@@ -1,0 +1,51 @@
+name: Windows release build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv and locked Windows dependencies
+        run: |
+          python -m pip install uv
+          uv sync --locked
+      - name: Test touchpad framing and gesture actions
+        run: uv run --locked python -m unittest test_windows test_edges
+      - name: Build the portable application
+        run: >-
+          uv run --locked --with pyinstaller pyinstaller --noconfirm --clean --windowed
+          --name PadRim --add-data "Main.qml:."
+          --hidden-import PySide6.QtQuick
+          --hidden-import PySide6.QtQuickControls2
+          --hidden-import PySide6.QtSvg gui.py
+      - name: Start the packaged application
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "dist/PadRim/PadRim.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $app.WaitForExit(30000)) {
+            $app.Kill()
+            throw "PadRim did not finish the startup smoke test."
+          }
+          if ($app.ExitCode -ne 0) {
+            throw "PadRim failed to start (exit code $($app.ExitCode))."
+          }
+      - name: Create release archive
+        shell: pwsh
+        run: Compress-Archive -Path dist/PadRim -DestinationPath PadRim-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadRim-windows-x64
+          path: PadRim-windows-x64.zip
+          if-no-files-found: error

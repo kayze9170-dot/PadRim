@@ -13,6 +13,11 @@ ApplicationWindow {
     visible: true
     property var systemTheme: ({})
     property string themePreference: "system"
+    property bool english: false
+
+    function tr(text) {
+        return english ? backend.englishText(text) : text;
+    }
     readonly property bool light: (themePreference === "system" ? systemTheme.mode : themePreference) === "light"
     color: (themePreference === "system" && systemTheme.background) || (light ? "#f5f3fa" : "#161a22")
     readonly property color ink: (themePreference === "system" && systemTheme.foreground) || (light ? "#222130" : "#edf0f6")
@@ -21,9 +26,9 @@ ApplicationWindow {
     readonly property color panel: Qt.tint(color, Qt.alpha(ink, 0.046))
     readonly property var hues: light ? ["#00665b", "#985000", "#3557ad", "#7543aa"] : ["#69debd", "#f3bd73", "#88b4ff", "#c9a7ff"]
     readonly property var sides: ["right", "left", "bottom", "top"]
-    readonly property var names: ["Правый край", "Левый край", "Нижний край", "Верхний край"]
+    readonly property var names: [win.tr("Правый край"), win.tr("Левый край"), win.tr("Нижний край"), win.tr("Верхний край")]
     readonly property var actions: ["off", "volume", "brightness", "tracks", "pause"]
-    readonly property var titles: ["Отключено", "Громкость", "Яркость", "Переключение треков", "Пуск / пауза"]
+    readonly property var titles: [win.tr("Отключено"), win.tr("Громкость"), win.tr("Яркость"), win.tr("Переключение треков"), win.tr("Пуск / пауза")]
     property var devices: []
     property int deviceIndex: -1
     property var config: backend.initial()
@@ -37,7 +42,7 @@ ApplicationWindow {
     readonly property int inset: compact ? 14 : 20
     readonly property var icons: ["off", "volume", "sun", "tracks", "pause"]
     property bool connecting: true
-    font.family: "Adwaita Sans"
+    font.family: Qt.platform.os === "windows" ? "Segoe UI" : "Adwaita Sans"
     property bool analog: zone.action === "volume" || zone.action === "brightness"
     property bool control: false
     property bool online: false
@@ -137,6 +142,7 @@ ApplicationWindow {
         backend.apply(JSON.stringify(pendingSave), autoStart);
     }
     Component.onCompleted: {
+        english = backend.loadLanguage() === "en";
         themePreference = backend.loadThemePreference();
         backend.refresh_theme();
         config = backend.load();
@@ -550,7 +556,7 @@ ApplicationWindow {
             Layout.leftMargin: win.gutter
             Layout.rightMargin: win.gutter
             Layout.preferredHeight: win.compact ? 62 : 72
-            spacing: 12
+            spacing: win.compact ? 8 : 12
             Rectangle {
                 width: 34
                 height: 28
@@ -595,8 +601,8 @@ ApplicationWindow {
                 model: win.devices
                 textRole: "name"
                 currentIndex: win.deviceIndex
-                Accessible.name: "Тачпад"
-                displayText: currentIndex < 0 ? (win.devices.length ? "Выберите тачпад" : "Нет тачпада") : currentText
+                Accessible.name: win.tr("Тачпад")
+                displayText: currentIndex < 0 ? (win.devices.length ? win.tr("Выберите тачпад") : win.tr("Нет тачпада")) : currentText
                 enabled: win.devices.length > 0
                 onActivated: i => {
                     win.deviceIndex = i;
@@ -607,10 +613,10 @@ ApplicationWindow {
             }
             AbstractButton {
                 id: refresh
-                implicitWidth: win.errorText ? 107 : 36
+                implicitWidth: win.errorText && !win.compact ? 107 : 36
                 implicitHeight: 38
-                Accessible.name: "Обновить список устройств"
-                ToolTip.text: "Обновить"
+                Accessible.name: win.tr("Обновить список устройств")
+                ToolTip.text: win.tr("Обновить")
                 ToolTip.visible: hovered || visualFocus
                 background: Rectangle {
                     radius: 8
@@ -625,8 +631,8 @@ ApplicationWindow {
                         tint: win.dim
                     }
                     Txt {
-                        text: "Обновить"
-                        visible: !!win.errorText
+                        text: win.tr("Обновить")
+                        visible: !!win.errorText && !win.compact
                         height: 20
                     }
                 }
@@ -647,13 +653,12 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     spacing: 3
                     Repeater {
-                        model: ["Диагностика", "Управление"]
+                        model: 2
                         AbstractButton {
                             id: modeBtn
                             required property int index
-                            required property string modelData
                             property bool chosen: win.control === (index === 1)
-                            text: modelData
+                            text: index === 0 ? win.tr("Диагностика") : win.tr("Управление")
                             enabled: index === 0 || win.deviceIndex >= 0
                             opacity: enabled ? 1 : 0.5
                             Accessible.selected: chosen
@@ -687,11 +692,22 @@ ApplicationWindow {
                     }
                 }
             }
+            Cmd {
+                text: win.english ? "RU" : "EN"
+                Accessible.name: win.english ? "Switch to Russian" : "Переключить на английский"
+                ToolTip.text: Accessible.name
+                ToolTip.visible: hovered || visualFocus
+                onClicked: {
+                    win.english = !win.english;
+                    if (!win.backend.saveLanguage(win.english ? "en" : "ru"))
+                        win.notice = "Не удалось сохранить язык";
+                }
+            }
             AbstractButton {
                 id: themeButton
                 implicitWidth: 38
                 implicitHeight: 38
-                Accessible.name: "Тема оформления"
+                Accessible.name: win.tr("Тема оформления")
                 ToolTip.text: Accessible.name
                 ToolTip.visible: !themeMenu.visible && (hovered || visualFocus)
                 background: Rectangle {
@@ -715,9 +731,9 @@ ApplicationWindow {
                         color: win.panel
                         border.color: win.line
                     }
-                    ThemeOption { text: "Системная"; preference: "system" }
-                    ThemeOption { text: "Светлая"; preference: "light" }
-                    ThemeOption { text: "Тёмная"; preference: "dark" }
+                    ThemeOption { text: win.tr("Системная"); preference: "system" }
+                    ThemeOption { text: win.tr("Светлая"); preference: "light" }
+                    ThemeOption { text: win.tr("Тёмная"); preference: "dark" }
                     onClosed: themeButton.forceActiveFocus(Qt.PopupFocusReason)
                 }
             }
@@ -746,7 +762,7 @@ ApplicationWindow {
                 TextEdit {
                     id: errorMessage
                     width: errorScroll.availableWidth
-                    text: win.errorText
+                    text: win.tr(win.errorText)
                     readOnly: true
                     selectByMouse: true
                     wrapMode: TextEdit.Wrap
@@ -779,7 +795,7 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.margins: win.inset
-                text: "Карта жестов"
+                text: win.tr("Карта жестов")
             }
             Row {
                 anchors.top: parent.top
@@ -794,7 +810,7 @@ ApplicationWindow {
                     color: win.online ? win.hues[0] : win.connecting ? win.dim : win.hues[1]
                 }
                 Txt {
-                    text: win.online ? "Подключён" : win.connecting ? "Подключение…" : "Нет связи"
+                    text: win.online ? win.tr("Подключён") : win.connecting ? win.tr("Подключение…") : win.tr("Нет связи")
                     font.pixelSize: 13
                     color: win.dim
                 }
@@ -1026,7 +1042,7 @@ ApplicationWindow {
                     tint: win.accent
                 }
                 Txt {
-                    text: win.reading.status
+                    text: win.tr(win.reading.status)
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     font.weight: Font.Medium
@@ -1037,7 +1053,7 @@ ApplicationWindow {
                     }
                 }
                 Txt {
-                    text: win.reading.result
+                    text: win.tr(win.reading.result)
                     Layout.maximumWidth: parent.width * 0.55
                     elide: Text.ElideRight
                     color: win.hues[Math.max(0, win.sides.indexOf(win.reading.edge))]
@@ -1055,7 +1071,7 @@ ApplicationWindow {
                 rowSpacing: 7
                 columnSpacing: 12
                 Repeater {
-                    model: ["Пальцев   " + win.reading.points.length, "Координата X", "Координата Y"]
+                    model: [win.tr("Пальцев   " + win.reading.points.length), win.tr("Координата X"), win.tr("Координата Y")]
                     Txt {
                         required property string modelData
                         Layout.fillWidth: true
@@ -1088,7 +1104,7 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                                 font.family: "Adwaita Mono"
                                 font.pixelSize: win.compact ? 12 : 14
-                                text: !contactRow.point ? "—" : !index ? "Палец " + (contactRow.index + 1) :
+                                text: !contactRow.point ? "—" : !index ? win.tr("Палец " + (contactRow.index + 1)) :
                                     contactRow.point[modelData].toFixed(1) + "% (" + contactRow.point[index === 1 ? "rawX" : "rawY"] + ")"
                             }
                         }
@@ -1105,7 +1121,8 @@ ApplicationWindow {
             Layout.preferredHeight: win.compact ? 64 : 76
             spacing: 10
             Toggle {
-                text: "Подавлять курсор"
+                visible: win.backend.supportsLinuxOptions()
+                text: win.tr("Подавлять курсор")
                 endAligned: false
                 checked: win.config.exclusive
                 onClicked: {
@@ -1115,11 +1132,12 @@ ApplicationWindow {
                     win.changedSettings();
                 }
                 ToolTip.visible: hovered
-                ToolTip.text: "Экспериментальная функция · только в режиме управления"
+                ToolTip.text: win.tr("Экспериментальная функция · только в режиме управления")
             }
             Toggle {
+                visible: win.backend.supportsLinuxOptions()
                 Layout.leftMargin: win.compact ? 4 : 15
-                text: "Автозапуск"
+                text: win.tr("Автозапуск")
                 endAligned: false
                 checked: win.autoStart
                 onClicked: {
@@ -1128,11 +1146,11 @@ ApplicationWindow {
                     win.notice = checked ? "При входе без окна" : "Запуск вручную";
                 }
                 ToolTip.visible: hovered || visualFocus
-                ToolTip.text: "После «Применить» жесты работают при входе и после закрытия окна.\nДля правила доступа к тачпаду потребуется подтверждение администратора."
+                ToolTip.text: win.tr("После «Применить» жесты работают при входе и после закрытия окна.\nДля правила доступа к тачпаду потребуется подтверждение администратора.")
             }
             Txt {
                 Layout.fillWidth: true
-                text: win.notice || (win.dirty ? "Есть изменения" : "")
+                text: win.tr(win.notice || (win.dirty ? "Есть изменения" : ""))
                 color: win.dim
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
@@ -1143,14 +1161,14 @@ ApplicationWindow {
                 }
             }
             Cmd {
-                text: "Сбросить"
+                text: win.tr("Сбросить")
                 onClicked: {
                     win.config = win.backend.initial();
                     win.changedSettings();
                 }
             }
             Cmd {
-                text: "Применить"
+                text: win.tr("Применить")
                 primary: true
                 onClicked: win.apply()
             }
@@ -1202,7 +1220,7 @@ ApplicationWindow {
                     text: win.names[win.side]
                 }
                 Cmd {
-                    text: "Готово"
+                    text: win.tr("Готово")
                     onClicked: zoneEditor.close()
                 }
             }
@@ -1221,7 +1239,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 7
                         Txt {
-                            text: "Действие"
+                            text: win.tr("Действие")
                             color: win.dim
                             font.pixelSize: 13
                         }
@@ -1231,26 +1249,26 @@ ApplicationWindow {
                             model: win.titles
                             currentIndex: win.actions.indexOf(win.zone.action)
                             symbol: win.icons[currentIndex] || ""
-                            Accessible.name: "Действие"
+                            Accessible.name: win.tr("Действие")
                             onActivated: i => win.edit("action", win.actions[i])
                         }
                     }
                     Divider {}
                     Tune {
-                        caption: "Ширина зоны"
+                        caption: win.tr("Ширина зоны")
                         field: "width"
                         low: 2
                         high: 35
                     }
                     Tune {
-                        caption: "Порог движения"
+                        caption: win.tr("Порог движения")
                         field: "threshold"
                         high: 30
                     }
                     Tune {
-                        caption: "Время распознавания"
+                        caption: win.tr("Время распознавания")
                         field: "timeout"
-                        suffix: " мс"
+                        suffix: win.tr(" мс")
                         low: 50
                         high: 1000
                         increment: 10
@@ -1260,19 +1278,19 @@ ApplicationWindow {
                     }
                     Toggle {
                         visible: win.analog
-                        text: "Пошаговый режим"
+                        text: win.tr("Пошаговый режим")
                         checked: win.zone.stepped
                         onClicked: win.edit("stepped", checked)
                     }
                     Tune {
                         visible: win.analog && win.zone.stepped
-                        caption: "Шаг"
+                        caption: win.tr("Шаг")
                         field: "step"
                         high: 30
                     }
                     Toggle {
                         visible: win.analog || win.zone.action === "tracks"
-                        text: "Инверсия направления"
+                        text: win.tr("Инверсия направления")
                         checked: win.zone.invert
                         onClicked: win.edit("invert", checked)
                     }

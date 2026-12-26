@@ -159,6 +159,11 @@ class Commands(Thread):
             with self.lock:
                 self.process = None
 
+    def perform(self, action, value):
+        execute(action, value, self.invoke)
+        if not self.closed:
+            show_level(action, value, self.invoke)
+
     def run(self):
         next_write = 0
         while True:
@@ -173,9 +178,7 @@ class Commands(Thread):
                 action, value, continuous = self.queue.popleft()
             next_write = monotonic() + 1 / 30 if continuous else 0
             try:
-                execute(action, value, self.invoke)
-                if not self.closed:
-                    show_level(action, value, self.invoke)
+                self.perform(action, value)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 if not self.closed:
                     self.report(str(error))

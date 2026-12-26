@@ -1,9 +1,14 @@
 """Shared settings for the PadRim window and background process."""
 
+import os
+import sys
 from pathlib import Path
 from gesture import ACTIONS, EDGES, LIMITS
 
-CONFIG = Path.home() / ".config/padrim/config.json"
+if sys.platform == "win32":
+    CONFIG = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PadRim/config.json"
+else:
+    CONFIG = Path.home() / ".config/padrim/config.json"
 
 
 def validate(data):
