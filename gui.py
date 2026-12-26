@@ -8,7 +8,6 @@ from pathlib import Path
 from threading import Thread
 from tempfile import NamedTemporaryFile
 
-import tomli
 from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
@@ -25,6 +24,10 @@ else:
     import autostart
     from reader import Reader
     from touchpad import discover
+    if sys.version_info < (3, 11):
+        import tomli as toml
+    else:
+        import tomllib as toml
 
 THEME = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
 THEME_PREFERENCES = ("system", "light", "dark")
@@ -39,8 +42,10 @@ def save(data):
 
 
 def palette():
+    if WINDOWS:
+        return {}
     try:
-        return tomli.loads(THEME.read_text())
+        return toml.loads(THEME.read_text())
     except (OSError, ValueError):
         return {}
 
