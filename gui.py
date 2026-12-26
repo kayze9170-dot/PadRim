@@ -254,7 +254,7 @@ def main():
     runtime.mkdir(parents=True, exist_ok=True)
     if WINDOWS:
         lock = QLockFile(str(runtime / "padrim-win.lock"))
-        if not lock.tryLock():
+        if not lock.tryLock(0):
             return 0
         return run_window(app, engine, backend)
     with (runtime / "padrim-window.lock").open("a") as lock:
@@ -294,6 +294,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception:
+        if "--smoke-test" not in sys.argv:
+            raise
         if sys.stderr is not None:
             import traceback
 
