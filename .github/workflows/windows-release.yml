@@ -31,6 +31,7 @@ jobs:
         run: >-
           uv run --locked --with pyinstaller pyinstaller --noconfirm --clean --windowed
           --name PadRim --add-data "Main.qml:."
+          --add-data "assets/padrim.png:assets" --icon "assets/padrim.ico"
           --runtime-hook .github/windows-smoke-log.py
           --hidden-import PySide6.QtQuick
           --hidden-import PySide6.QtQuickControls2

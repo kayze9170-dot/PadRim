@@ -9,7 +9,7 @@ from threading import Thread
 from tempfile import NamedTemporaryFile
 
 from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot, qInstallMessageHandler
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 
 from gesture import defaults
@@ -252,6 +252,7 @@ def main():
         qInstallMessageHandler(lambda _level, _context, message: print(message, file=sys.stderr))
     app = QGuiApplication(sys.argv)
     app.setApplicationName("PadRim")
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "padrim.png")))
     backend = Backend()
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({"backend": backend})
@@ -282,6 +283,9 @@ def run_window(app, engine, backend):
         if not engine.rootObjects():
             return 1
         if "--smoke-test" in sys.argv:
+            if app.windowIcon().isNull():
+                print("PadRim could not load its application icon.", file=sys.stderr)
+                return 1
             if WINDOWS and backend.windows_input.error:
                 print(backend.windows_input.error, file=sys.stderr)
                 return 1

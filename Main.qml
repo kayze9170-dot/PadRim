@@ -557,28 +557,13 @@ ApplicationWindow {
             Layout.rightMargin: win.gutter
             Layout.preferredHeight: win.compact ? 62 : 72
             spacing: win.compact ? 8 : 12
-            Rectangle {
-                width: 34
-                height: 28
-                radius: 8
-                color: Qt.alpha(win.accent, 0.16)
-                Rectangle {
-                    x: 5
-                    y: 5
-                    width: 24
-                    height: 18
-                    radius: 4
-                    color: "transparent"
-                    border.color: win.accent
-                    Rectangle {
-                        x: 17
-                        y: 3
-                        width: 4
-                        height: 12
-                        radius: 2
-                        color: win.accent
-                    }
-                }
+            Image {
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                source: "assets/padrim.png"
+                sourceSize.width: 80
+                sourceSize.height: 80
+                fillMode: Image.PreserveAspectFit
             }
             Txt {
                 text: "PadRim"
