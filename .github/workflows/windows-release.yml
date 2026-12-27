@@ -29,9 +29,10 @@ jobs:
         run: uv run --locked python gui.py --smoke-test
       - name: Build the portable application
         run: >-
-          uv run --locked --with pyinstaller pyinstaller --noconfirm --clean --windowed
+          uv run --locked --with pyinstaller==6.19.0 pyinstaller --noconfirm --clean --windowed
           --name PadRim --add-data "Main.qml:."
-          --add-data "assets/padrim.png:assets" --icon "assets/padrim.ico"
+          --add-data "assets/padrim.png:assets" --add-data "assets/padrim-light.png:assets"
+          --icon "assets/padrim.ico"
           --runtime-hook .github/windows-smoke-log.py
           --hidden-import PySide6.QtQuick
           --hidden-import PySide6.QtQuickControls2
@@ -57,8 +58,48 @@ jobs:
       - name: Create release archive
         shell: pwsh
         run: Compress-Archive -Path dist/PadRim -DestinationPath PadRim-windows-x64.zip
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          $toolsDir = Join-Path $env:RUNNER_TEMP "InnoSetup"
+          $innoSetup = Join-Path $env:RUNNER_TEMP "innosetup-6.4.3.exe"
+          Invoke-WebRequest -Uri "https://github.com/jrsoftware/issrc/releases/download/is-6_4_3/innosetup-6.4.3.exe" -OutFile $innoSetup
+          $innoArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$toolsDir`"")
+          $inno = Start-Process -FilePath $innoSetup -ArgumentList $innoArgs -Wait -PassThru
+          if ($inno.ExitCode -ne 0) { throw "Could not install Inno Setup ($($inno.ExitCode))." }
+          $version = uv run --locked python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read the application version." }
+          $compiler = Join-Path $toolsDir "ISCC.exe"
+          & $compiler "/DAppVersion=$version" "packaging/windows/PadRim.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed." }
+      - name: Test installation, launch and removal
+        env:
+          QT_QUICK_BACKEND: software
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "PadRim-installed"
+          $setup = Resolve-Path "dist/PadRim-Setup-windows-x64.exe"
+          $installerArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$installDir`"")
+          $installed = Start-Process -FilePath $setup.Path -ArgumentList $installerArgs -Wait -PassThru
+          if ($installed.ExitCode -ne 0) { throw "PadRim installer failed ($($installed.ExitCode))." }
+          $env:PADRIM_SMOKE_LOG = Join-Path $env:RUNNER_TEMP "padrim-installed.log"
+          $app = Start-Process -FilePath (Join-Path $installDir "PadRim.exe") -ArgumentList "--smoke-test" -PassThru
+          if (-not $app.WaitForExit(30000)) {
+            $app.Kill()
+            throw "Installed PadRim did not finish the startup smoke test."
+          }
+          if (Test-Path $env:PADRIM_SMOKE_LOG) { Get-Content $env:PADRIM_SMOKE_LOG }
+          if ($app.ExitCode -ne 0) { throw "Installed PadRim failed to start ($($app.ExitCode))." }
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter "unins*.exe" | Select-Object -First 1
+          if (-not $uninstaller) { throw "PadRim uninstaller is missing." }
+          $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path (Join-Path $installDir "PadRim.exe"))) {
+            throw "PadRim uninstall failed."
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: PadRim-windows-x64
-          path: PadRim-windows-x64.zip
+          path: |
+            PadRim-windows-x64.zip
+            dist/PadRim-Setup-windows-x64.exe
           if-no-files-found: error

@@ -5,12 +5,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from PySide6.QtCore import QMetaObject, Q_ARG, Slot
+from PySide6.QtCore import QMetaObject, QObject, Q_ARG, Qt, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -159,6 +160,44 @@ class WindowTests(TestCase):
         self.window.close()
         self.engine.deleteLater()
         QTest.qWait(20)
+
+    def test_editor_keeps_selection_across_language_changes(self):
+        self.window.resize(1024, 680)
+        edge = self.window.findChild(QObject, "edgeChoice")
+        action = self.window.findChild(QObject, "actionChoice")
+        for index, title in enumerate(("Volume", "Brightness", "Skip tracks", "Disabled")):
+            QMetaObject.invokeMethod(self.window, "openZone", Q_ARG("QVariant", index))
+            self.assertEqual(self.window.property("page"), 1)
+            self.window.setProperty("english", False)
+            self.window.setProperty("english", True)
+            QTest.qWait(20)
+            self.assertEqual(edge.property("currentIndex"), index)
+            self.assertEqual(action.property("displayText"), title)
+        self.assertFalse(self.window.property("dirty"))
+
+    def test_keyboard_apply_and_reset_leave_saved_file_intact(self):
+        QMetaObject.invokeMethod(self.window, "openZone", Q_ARG("QVariant", 3))
+        action = self.window.findChild(QObject, "actionChoice")
+        action.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Down)
+        self.assertTrue(self.window.property("dirty"))
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "settings.json"
+            with (
+                patch("gui.CONFIG", config),
+                patch("gui.autostart.enabled", return_value=False),
+                patch("gui.autostart.configure"),
+            ):
+                QTest.keyClick(self.window, Qt.Key_S, Qt.ControlModifier)
+                for _ in range(100):
+                    QTest.qWait(10)
+                    if not self.window.property("saving"):
+                        break
+                self.assertFalse(self.window.property("dirty"))
+                self.window.findChild(QObject, "resetButton").click()
+                self.assertTrue(self.window.property("dirty"))
+                self.assertEqual(action.property("currentIndex"), 0)
+                self.assertEqual(json.loads(config.read_text())["zones"]["top"]["action"], "volume")
 
     def test_refresh_does_not_transfer_control(self):
         for identity in ("A", "B"):

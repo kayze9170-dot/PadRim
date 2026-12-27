@@ -29,6 +29,7 @@ class Reader(Thread):
         self.connected = False
         self.error = ""
         self.snapshot = None
+        self.ratio = None
         self.commands = Commands(self.report)
 
     def report(self, message):
@@ -112,6 +113,7 @@ class Reader(Thread):
                 points.append(dict(key=key, x=px, y=py, rawX=x, rawY=y))
         self.snapshot = dict(
             points=points,
+            ratio=self.ratio,
             edge=swipe.edge,
             status=swipe.status,
             result=swipe.result,
@@ -121,6 +123,13 @@ class Reader(Thread):
     def listen(self, device, swipe, output):
         router = FrameRouter(swipe, device.absinfo(e.ABS_MT_SLOT).value, output)
         frame = []
+        if self.monitor:
+            x, y = swipe.x_axis, swipe.y_axis
+            if getattr(x, "resolution", 0) and getattr(y, "resolution", 0):
+                self.ratio = ((x.max - x.min) / x.resolution) / (
+                    (y.max - y.min) / y.resolution
+                )
+                self.publish(router)
         self.connected = True
         while not self.stop_event.is_set():
             timeout = None

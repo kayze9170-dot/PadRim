@@ -3,6 +3,20 @@
 import re
 
 ENGLISH = {
+    "Обзор": "Overview",
+    "Жесты": "Gestures",
+    "Настройки": "Settings",
+    "Язык": "Language",
+    "Ваш тачпад": "Your touchpad",
+    "Настройте жесты по краям тачпада.": "Customize gestures along the edges of your touchpad.",
+    "Управление включено": "Controls enabled",
+    "Режим диагностики": "Diagnostics mode",
+    "Жесты управляют системой.": "Gestures control your system.",
+    "Жесты распознаются без выполнения действий.": "Gestures are detected without triggering actions.",
+    "Выберите край для настройки жеста.": "Select an edge to configure its gesture.",
+    "Действия по краям": "Edge actions",
+    "Пальцев": "Fingers",
+    "Настроить жесты": "Edit gestures",
     "Правый край": "Right edge",
     "Левый край": "Left edge",
     "Нижний край": "Bottom edge",

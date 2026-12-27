@@ -252,6 +252,8 @@ def main():
         qInstallMessageHandler(lambda _level, _context, message: print(message, file=sys.stderr))
     app = QGuiApplication(sys.argv)
     app.setApplicationName("PadRim")
+    if not WINDOWS:
+        app.setDesktopFileName("padrim")
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "padrim.png")))
     backend = Backend()
     engine = QQmlApplicationEngine()
@@ -282,8 +284,18 @@ def run_window(app, engine, backend):
         engine.load(str(Path(__file__).with_name("Main.qml")))
         if not engine.rootObjects():
             return 1
+        window = engine.rootObjects()[0]
+
+        def update_window_icon():
+            icon = QIcon(window.property("brandIcon").toLocalFile())
+            if not icon.isNull():
+                window.setIcon(icon)
+                app.setWindowIcon(icon)
+
+        window.brandIconChanged.connect(update_window_icon)
+        update_window_icon()
         if "--smoke-test" in sys.argv:
-            if app.windowIcon().isNull():
+            if window.icon().isNull():
                 print("PadRim could not load its application icon.", file=sys.stderr)
                 return 1
             if WINDOWS and backend.windows_input.error:
