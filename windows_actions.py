@@ -6,7 +6,9 @@ import win32con
 from pycaw.pycaw import AudioUtilities
 from win32com.client import GetObject
 
-from actions import Commands
+from actions import Commands, bounded
+import win32gui
+import win32process
 
 
 def target_level(value, current=0):
@@ -27,14 +29,26 @@ class WindowsCommands(Commands):
             self.wmi = None
             pythoncom.CoUninitialize()
 
-    def perform(self, action, value):
+    def perform(self, action, value, bounds=(0, 100)):
         try:
-            if action == "volume":
+            if action == "mic":
+                endpoint = AudioUtilities.GetMicrophone().EndpointVolume
+                endpoint.SetMute(not endpoint.GetMute(), None)
+            elif action == "appVolume":
+                _, pid = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())
+                matches = [s for s in AudioUtilities.GetAllSessions() if pid and s.ProcessId == pid]
+                if not matches:
+                    raise RuntimeError("У активного окна нет звукового потока.")
+                for session in matches:
+                    volume = session.SimpleAudioVolume
+                    current = round(volume.GetMasterVolume() * 100)
+                    volume.SetMasterVolume(bounded(value, current, bounds) / 100, None)
+            elif action == "volume":
                 endpoint = AudioUtilities.GetSpeakers().EndpointVolume
                 current = round(endpoint.GetMasterVolumeLevelScalar() * 100)
-                endpoint.SetMasterVolumeLevelScalar(target_level(value, current) / 100, None)
+                endpoint.SetMasterVolumeLevelScalar(bounded(value, current, bounds) / 100, None)
             elif action == "brightness":
-                self.set_brightness(value)
+                self.set_brightness(value, bounds)
             else:
                 key = {
                     "Next": win32con.VK_MEDIA_NEXT_TRACK,
@@ -46,7 +60,7 @@ class WindowsCommands(Commands):
         except Exception as error:
             raise RuntimeError(str(error)) from error
 
-    def set_brightness(self, value):
+    def set_brightness(self, value, bounds):
         if self.wmi is None:
             self.wmi = GetObject(r"winmgmts:root\wmi")
         monitors = self.wmi.ExecQuery("SELECT * FROM WmiMonitorBrightness WHERE Active = TRUE")
@@ -58,9 +72,12 @@ class WindowsCommands(Commands):
             if monitor.InstanceName not in levels:
                 continue
             state = levels[monitor.InstanceName]
-            wanted = target_level(value, state.CurrentBrightness)
+            wanted = bounded(value, state.CurrentBrightness, bounds)
             # WMI accepts only the levels reported by this built-in display.
-            level = min(state.Level, key=lambda supported: abs(supported - wanted))
+            supported_levels = [n for n in state.Level if bounds[0] <= n <= bounds[1]]
+            if not supported_levels:
+                raise RuntimeError("Экран не поддерживает уровни в выбранном диапазоне.")
+            level = min(supported_levels, key=lambda supported: abs(supported - wanted))
             call = monitor.Methods_("WmiSetBrightness").InParameters.SpawnInstance_()
             call.Timeout = 0
             call.Brightness = level

@@ -51,8 +51,7 @@ ApplicationWindow {
         page = 1;
         (scroll.contentItem as Flickable).contentY = 0;
         edgeChoice.forceActiveFocus(Qt.TabFocusReason);
-        if (narrow)
-            Qt.callLater(() => body.contentY = Math.max(0, body.contentHeight - body.height));
+
     }
     onPageChanged: {
         body.contentY = 0;
@@ -62,17 +61,23 @@ ApplicationWindow {
     }
     readonly property var sides: ["right", "left", "bottom", "top"]
     readonly property var names: [win.tr("Правый край"), win.tr("Левый край"), win.tr("Нижний край"), win.tr("Верхний край")]
-    readonly property var actions: ["off", "volume", "brightness", "tracks", "pause"]
-    readonly property var titles: [win.tr("Отключено"), win.tr("Громкость"), win.tr("Яркость"), win.tr("Переключение треков"), win.tr("Пуск / пауза")]
+    readonly property var actions: ["off", "volume", "brightness", "tracks", "pause", "next", "previous", "mic", "appVolume"]
+    readonly property var titles: [win.tr("Отключено"), win.tr("Громкость"), win.tr("Яркость"), win.tr("Переключение треков"), win.tr("Пуск / пауза"), win.tr("Следующий трек"), win.tr("Предыдущий трек"), win.tr("Микрофон"), win.tr("Громкость приложения")]
     property var devices: []
     property int deviceIndex: -1
     property var config: backend.initial()
     property int side: 0
-    property var zone: config.zones[sides[side]]
-    readonly property var icons: ["off", "volume", "sun", "tracks", "pause"]
+    property bool showCorners: false
+    property bool showRecognition: false
+    property int segmentIndex: -1
+    onSideChanged: segmentIndex = -1
+    property var edgeSettings: config.zones[sides[side]]
+    property var zone: segmentIndex >= 0 && edgeSettings.segments && edgeSettings.segments[segmentIndex]
+        ? Object.assign({}, edgeSettings, edgeSettings.segments[segmentIndex]) : edgeSettings
+    readonly property var icons: ["off", "volume", "sun", "tracks", "pause", "tracks", "tracks", "volume", "volume"]
     property bool connecting: true
     font.family: Qt.platform.os === "windows" ? "Segoe UI" : "Adwaita Sans"
-    property bool analog: zone.action === "volume" || zone.action === "brightness"
+    property bool analog: [zone.action, zone.reverseAction, zone.secondAction, zone.secondReverse].some(a => ["volume", "brightness", "appVolume"].includes(a))
     property bool control: false
     property bool online: false
     property bool dirty: false
@@ -140,9 +145,57 @@ ApplicationWindow {
     }
     function edit(key, value) {
         let copy = JSON.parse(JSON.stringify(config));
-        copy.zones[sides[side]][key] = value;
+        if (segmentIndex >= 0 && ["action", "reverseAction"].includes(key))
+            copy.zones[sides[side]].segments[segmentIndex][key] = value;
+        else
+            copy.zones[sides[side]][key] = value;
         config = copy;
         changedSettings();
+    }
+    function updateSegments(items, selected) {
+        let copy = JSON.parse(JSON.stringify(config));
+        copy.zones[sides[side]].segments = items;
+        config = copy;
+        segmentIndex = selected;
+        changedSettings();
+    }
+    function addSegment() {
+        let items = JSON.parse(JSON.stringify(edgeSettings.segments || []));
+        if (!items.length) {
+            items = [
+                {start: 0, end: 50, action: edgeSettings.action, reverseAction: edgeSettings.reverseAction},
+                {start: 50, end: 100, action: edgeSettings.secondAction === "same" ? edgeSettings.action : edgeSettings.secondAction,
+                    reverseAction: edgeSettings.secondAction === "same" ? edgeSettings.reverseAction : edgeSettings.secondReverse}
+            ];
+            updateSegments(items, 1);
+            return;
+        }
+        if (items.length >= 12) return;
+        let index = segmentIndex >= 0 ? segmentIndex : items.reduce((best, item, i) =>
+            item.end - item.start > items[best].end - items[best].start ? i : best, 0);
+        let item = items[index];
+        if (item.end - item.start < 10) return;
+        let split = Math.round((item.start + item.end) / 2);
+        let next = Object.assign({}, item, {start: split});
+        item.end = split;
+        items.splice(index + 1, 0, next);
+        updateSegments(items, index + 1);
+    }
+    function moveSegment(index, kind, position, origin) {
+        let items = JSON.parse(JSON.stringify(edgeSettings.segments));
+        let item = items[index];
+        let low = index ? items[index - 1].end : 0;
+        let high = index + 1 < items.length ? items[index + 1].start : 100;
+        if (kind === "start")
+            item.start = Math.max(low, Math.min(item.end - 5, Math.round(position)));
+        else if (kind === "end")
+            item.end = Math.min(high, Math.max(item.start + 5, Math.round(position)));
+        else {
+            let length = origin.end - origin.start;
+            item.start = Math.max(low, Math.min(high - length, Math.round(origin.start + position)));
+            item.end = item.start + length;
+        }
+        updateSegments(items, index);
     }
     function changedSettings() {
         dirty = true;
@@ -365,6 +418,22 @@ ApplicationWindow {
                 model: box.delegateModel
                 currentIndex: box.highlightedIndex
             }
+        }
+    }
+    component Assignment: ColumnLayout {
+        id: assignment
+        required property string caption
+        required property string field
+        property var options: ["same"].concat(win.actions)
+        Layout.fillWidth: true
+        Txt { text: assignment.caption }
+        Choice {
+            Layout.fillWidth: true
+            Accessible.name: assignment.caption
+            model: assignment.options
+            labels: assignment.options.map(a => a === "same" ? win.tr("Как основное действие") : win.titles[win.actions.indexOf(a)])
+            currentIndex: assignment.options.indexOf(win.zone[assignment.field])
+            onActivated: i => win.edit(assignment.field, assignment.options[i])
         }
     }
     component Tune: ColumnLayout {
@@ -916,6 +985,7 @@ ApplicationWindow {
                                                     duration: 160
                                                 }
                                             }
+                                            visible: !(selected && settings.segments && settings.segments.length)
                                             z: selected ? 2 : 1
                                             Glyph {
                                                 anchors.centerIn: parent
@@ -935,6 +1005,114 @@ ApplicationWindow {
                                                 ToolTip.visible: containsMouse
                                                 ToolTip.delay: 300
                                                 ToolTip.text: win.names[strip.index] + " · " + win.titles[strip.actionIndex]
+                                            }
+                                        }
+                                    }
+                                    Item {
+                                        id: zoneEditor
+                                        anchors.fill: parent
+                                        visible: win.page === 1
+                                        z: 4
+                                        property bool vertical: win.side < 2
+                                        function coordinate(area, x, y) {
+                                            let point = area.mapToItem(zoneEditor, x, y);
+                                            return 100 * (vertical ? point.y / height : point.x / width);
+                                        }
+                                        Repeater {
+                                            model: (win.edgeSettings.segments || []).length
+                                            delegate: Rectangle {
+                                                id: segmentRect
+                                                objectName: "segment" + index
+                                                required property int index
+                                                property var modelData: win.edgeSettings.segments[index]
+                                                property bool selected: win.segmentIndex === index
+                                                x: zoneEditor.vertical ? (win.side === 0 ? pad.width * (1-win.edgeSettings.width/100) : 0) : pad.width * modelData.start / 100
+                                                y: zoneEditor.vertical ? pad.height * modelData.start / 100 : (win.side === 2 ? pad.height * (1-win.edgeSettings.width/100) : 0)
+                                                width: pad.width * (zoneEditor.vertical ? win.edgeSettings.width : modelData.end-modelData.start) / 100
+                                                height: pad.height * (zoneEditor.vertical ? modelData.end-modelData.start : win.edgeSettings.width) / 100
+                                                radius: 5
+                                                color: Qt.alpha(win.selectedColor, selected ? 0.28 : 0.10)
+                                                border.color: selected ? win.selectedColor : Qt.alpha(win.selectedColor, 0.55)
+                                                border.width: selected ? 2 : 1
+                                                Txt {
+                                                    anchors.centerIn: parent
+                                                    text: segmentRect.index + 1
+                                                    font.pixelSize: 12
+                                                    font.weight: Font.DemiBold
+                                                    color: win.selectedColor
+                                                }
+                                                MouseArea {
+                                                    objectName: "segmentDrag" + segmentRect.index
+                                                    anchors.fill: parent
+                                                    preventStealing: true
+                                                    cursorShape: Qt.SizeAllCursor
+                                                    property real initial
+                                                    property var origin
+                                                    onPressed: mouse => {
+                                                        win.segmentIndex = segmentRect.index;
+                                                        initial = zoneEditor.coordinate(this, mouse.x, mouse.y);
+                                                        origin = {start: segmentRect.modelData.start, end: segmentRect.modelData.end};
+                                                    }
+                                                    onPositionChanged: mouse => {
+                                                        if (pressed) win.moveSegment(segmentRect.index, "move",
+                                                            zoneEditor.coordinate(this, mouse.x, mouse.y)-initial, origin);
+                                                    }
+                                                }
+                                                Repeater {
+                                                    model: ["start", "end"]
+                                                    delegate: Rectangle {
+                                                        id: boundary
+                                                        required property string modelData
+                                                        width: zoneEditor.vertical ? segmentRect.width : 10
+                                                        height: zoneEditor.vertical ? 10 : segmentRect.height
+                                                        x: zoneEditor.vertical ? 0 : (modelData === "start" ? 0 : segmentRect.width-width)
+                                                        y: zoneEditor.vertical ? (modelData === "start" ? 0 : segmentRect.height-height) : 0
+                                                        radius: 3
+                                                        color: "transparent"
+                                                        Rectangle {
+                                                            anchors.centerIn: parent
+                                                            width: zoneEditor.vertical ? Math.min(16, parent.width-4) : 3
+                                                            height: zoneEditor.vertical ? 3 : Math.min(16, parent.height-4)
+                                                            radius: 1.5
+                                                            color: win.selectedColor
+                                                        }
+                                                        MouseArea {
+                                                            anchors.fill: parent
+                                                            cursorShape: zoneEditor.vertical ? Qt.SizeVerCursor : Qt.SizeHorCursor
+                                                            onPressed: win.segmentIndex = segmentRect.index
+                                                            onPositionChanged: mouse => {
+                                                                if (pressed) win.moveSegment(segmentRect.index, boundary.modelData,
+                                                                    zoneEditor.coordinate(this, mouse.x, mouse.y), {});
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: zoneEditor.vertical ? 10 : parent.width
+                                            height: zoneEditor.vertical ? parent.height : 10
+                                            x: win.side === 0 ? parent.width*(1-win.edgeSettings.width/100)-5 : win.side === 1 ? parent.width*win.edgeSettings.width/100-5 : 0
+                                            y: win.side === 2 ? parent.height*(1-win.edgeSettings.width/100)-5 : win.side === 3 ? parent.height*win.edgeSettings.width/100-5 : 0
+                                            color: "transparent"
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: zoneEditor.vertical ? 3 : 32
+                                                height: zoneEditor.vertical ? 32 : 3
+                                                radius: 1.5
+                                                color: win.selectedColor
+                                            }
+                                            radius: 4
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: zoneEditor.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor
+                                                onPositionChanged: mouse => {
+                                                    if (!pressed) return;
+                                                    let point = mapToItem(zoneEditor, mouse.x, mouse.y);
+                                                    let value = zoneEditor.vertical ? point.x/zoneEditor.width : point.y/zoneEditor.height;
+                                                    if (win.side === 0 || win.side === 2) value = 1-value;
+                                                    win.edit("width", Math.max(2, Math.min(35, Math.round(value*100))));
+                                                }
                                             }
                                         }
                                     }
@@ -998,7 +1176,7 @@ ApplicationWindow {
                             Hint {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
-                                text: win.reading.result ? win.tr(win.reading.result) : win.hoverSide >= 0 ? win.names[win.hoverSide] + " · " + win.titles[win.actions.indexOf(win.config.zones[win.sides[win.hoverSide]].action)] : win.tr("Выберите край для настройки жеста.")
+                                text: win.page === 1 && win.segmentIndex >= 0 ? win.tr("Зона") + " " + (win.segmentIndex+1) + " · " + win.titles[win.actions.indexOf(win.zone.action)] : win.reading.result ? win.tr(win.reading.result) : win.hoverSide >= 0 ? win.names[win.hoverSide] + " · " + win.titles[win.actions.indexOf(win.config.zones[win.sides[win.hoverSide]].action)] : win.tr("Выберите край для настройки жеста.")
                                 color: win.reading.result ? win.ink : win.dim
                             }
                         }
@@ -1090,8 +1268,8 @@ ApplicationWindow {
                     Panel {
                         id: editor
                         visible: win.page === 1
-                        Layout.preferredWidth: 310
-                        Layout.maximumWidth: win.narrow ? Infinity : 310
+                        Layout.preferredWidth: 340
+                        Layout.maximumWidth: win.narrow ? Infinity : 340
                         Layout.minimumHeight: win.narrow ? settingsColumn.implicitHeight + 36 : 348
                         Layout.fillHeight: true
                         ScrollView {
@@ -1103,7 +1281,12 @@ ApplicationWindow {
                             ColumnLayout {
                                 id: settingsColumn
                                 width: scroll.availableWidth - 8
-                                spacing: 8
+                                spacing: 12
+                                Txt {
+                                    text: win.tr("Настройка края")
+                                    font.pixelSize: 16
+                                    font.weight: Font.DemiBold
+                                }
                                 Choice {
                                     id: edgeChoice
                                     objectName: "edgeChoice"
@@ -1114,6 +1297,51 @@ ApplicationWindow {
                                     currentIndex: win.side
                                     onActivated: i => win.side = i
                                 }
+                                Hint {
+                                    text: win.tr("Перетаскивайте зоны и их границы на схеме.")
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                RowLayout {
+                                    Cmd {
+                                        Layout.fillWidth: true
+                                        text: win.tr("Добавить зону")
+                                        enabled: (win.edgeSettings.segments || []).length < 12 && (!win.edgeSettings.segments.length || win.edgeSettings.segments.some(item => item.end-item.start >= 10))
+                                        onClicked: win.addSegment()
+                                    }
+                                    Cmd {
+                                        text: win.tr("Удалить")
+                                        enabled: win.segmentIndex >= 0
+                                        onClicked: {
+                                            let items = JSON.parse(JSON.stringify(win.edgeSettings.segments));
+                                            items.splice(win.segmentIndex, 1);
+                                            if (!items.length) {
+                                                win.segmentIndex = -1;
+                                                win.edit("action", "off");
+                                                win.edit("secondAction", "same");
+                                            }
+                                            win.updateSegments(items, -1);
+                                        }
+                                    }
+                                }
+                                Choice {
+                                    visible: (win.edgeSettings.segments || []).length > 0
+                                    Layout.fillWidth: true
+                                    objectName: "segmentChoice"
+                                    Accessible.name: win.tr("Участок края")
+                                    model: ["all"].concat((win.edgeSettings.segments || []).map((item, i) => i))
+                                    labels: [win.tr("Весь край")].concat((win.edgeSettings.segments || []).map((item, i) =>
+                                        win.tr("Зона") + " " + (i+1) + " · " + item.start + "–" + item.end + "%"))
+                                    currentIndex: win.segmentIndex + 1
+                                    onActivated: i => win.segmentIndex = i-1
+                                }
+                                Hint {
+                                    visible: win.segmentIndex >= 0
+                                    text: win.tr("Действия относятся к выбранной зоне.")
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                }
+                                Divider {}
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 7
@@ -1123,6 +1351,7 @@ ApplicationWindow {
                                         font.pixelSize: 13
                                     }
                                     Choice {
+                                        enabled: !(win.edgeSettings.segments || []).length || win.segmentIndex >= 0
                                         id: actionChoice
                                         objectName: "actionChoice"
                                         Layout.fillWidth: true
@@ -1134,6 +1363,50 @@ ApplicationWindow {
                                         onActivated: i => win.edit("action", win.actions[i])
                                     }
                                 }
+                                Assignment {
+                                    caption: win.side < 2 ? win.tr("Свайп вниз") : win.tr("Свайп влево")
+                                    enabled: !(win.edgeSettings.segments || []).length || win.segmentIndex >= 0
+                                    field: "reverseAction"
+                                }
+                                Assignment {
+                                    caption: win.side < 2 ? win.tr("Нижняя половина") : win.tr("Правая половина")
+                                    visible: !(win.edgeSettings.segments || []).length
+                                    field: "secondAction"
+                                }
+                                Assignment {
+                                    visible: !(win.edgeSettings.segments || []).length && win.zone.secondAction !== "same"
+                                    caption: win.tr("Обратный свайп второй зоны")
+                                    field: "secondReverse"
+                                }
+                                Toggle {
+                                    text: win.tr("Два пальца на краю")
+                                    checked: win.zone.twoFingers
+                                    onClicked: win.edit("twoFingers", checked)
+                                }
+                                Tune {
+                                    caption: win.tr("Удержание перед свайпом")
+                                    field: "hold"; low: 0; high: 1000; increment: 50; suffix: win.tr(" мс")
+                                }
+                                Cmd {
+                                    visible: win.side < 2 && !win.zone.twoFingers
+                                    Layout.fillWidth: true
+                                    text: win.tr("Угловые жесты") + (win.showCorners ? "  −" : "  +")
+                                    onClicked: win.showCorners = !win.showCorners
+                                }
+                                ColumnLayout {
+                                    visible: win.showCorners
+                                    Layout.fillWidth: true
+                                Repeater {
+                                    model: win.side < 2 && !win.zone.twoFingers ? ["upperSwipe","upperHold","lowerSwipe","lowerHold"] : []
+                                    Assignment {
+                                        required property string modelData
+                                        required property int index
+                                        caption: [win.tr("Верхний угол · свайп"), win.tr("Верхний угол · удержание"), win.tr("Нижний угол · свайп"), win.tr("Нижний угол · удержание")][index]
+                                        field: modelData
+                                        options: ["off","pause","next","previous","mic"]
+                                    }
+                                }
+                                }
                                 Divider {}
                                 Tune {
                                     caption: win.tr("Ширина зоны")
@@ -1141,6 +1414,14 @@ ApplicationWindow {
                                     low: 2
                                     high: 35
                                 }
+                                Cmd {
+                                    Layout.fillWidth: true
+                                    text: win.tr("Распознавание") + (win.showRecognition ? "  −" : "  +")
+                                    onClicked: win.showRecognition = !win.showRecognition
+                                }
+                                ColumnLayout {
+                                    visible: win.showRecognition
+                                    Layout.fillWidth: true
                                 Tune {
                                     caption: win.tr("Порог движения")
                                     field: "threshold"
@@ -1154,6 +1435,7 @@ ApplicationWindow {
                                     high: 1000
                                     increment: 10
                                 }
+                                }
                                 Divider {
                                     visible: win.analog || win.zone.action === "tracks"
                                 }
@@ -1162,6 +1444,28 @@ ApplicationWindow {
                                     text: win.tr("Пошаговый режим")
                                     checked: win.zone.stepped
                                     onClicked: win.edit("stepped", checked)
+                                }
+                                Toggle {
+                                    visible: win.analog && !win.zone.stepped
+                                    text: win.tr("Относительная регулировка")
+                                    checked: win.zone.relative
+                                    onClicked: win.edit("relative", checked)
+                                }
+                                Toggle {
+                                    visible: win.analog && win.zone.relative && !win.zone.stepped
+                                    text: win.tr("Ускорение по скорости свайпа")
+                                    checked: win.zone.accelerate
+                                    onClicked: win.edit("accelerate", checked)
+                                }
+                                Tune {
+                                    visible: win.analog
+                                    caption: win.tr("Минимум")
+                                    field: "minimum"; low: 0; high: win.zone.maximum
+                                }
+                                Tune {
+                                    visible: win.analog
+                                    caption: win.tr("Максимум")
+                                    field: "maximum"; low: win.zone.minimum; high: 100
                                 }
                                 Tune {
                                     visible: win.analog && win.zone.stepped

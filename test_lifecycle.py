@@ -161,6 +161,48 @@ class WindowTests(TestCase):
         self.engine.deleteLater()
         QTest.qWait(20)
 
+    def test_segment_selection_with_keyboard(self):
+        QMetaObject.invokeMethod(self.window, "openZone", Q_ARG("QVariant", 0))
+        QMetaObject.invokeMethod(self.window, "addSegment")
+        QTest.qWait(30)
+        choice = self.window.findChild(QObject, "segmentChoice")
+        choice.forceActiveFocus()
+        QTest.keyClick(self.window, Qt.Key_Up)
+        self.assertEqual(self.window.property("segmentIndex"), 0)
+        self.assertTrue(self.window.findChild(QObject, "actionChoice").property("enabled"))
+
+    def test_drag_custom_zone_keeps_mouse_grab(self):
+        from PySide6.QtCore import QPointF, QPoint
+        self.window.resize(1024, 680)
+        self.window.show()
+        QMetaObject.invokeMethod(self.window, "openZone", Q_ARG("QVariant", 0))
+        QMetaObject.invokeMethod(self.window, "addSegment")
+        QTest.qWait(50)
+        QMetaObject.invokeMethod(self.window, "edit", Q_ARG("QVariant", "width"), Q_ARG("QVariant", 25))
+        # Create free space so the remaining segment can move.
+        QMetaObject.invokeMethod(self.window, "updateSegments",
+            Q_ARG("QVariant", [dict(start=20, end=70, action="volume", reverseAction="same")]),
+            Q_ARG("QVariant", 0))
+        QTest.qWait(30)
+        def find(item):
+            if item.objectName() == "segmentDrag0":
+                return item
+            for child in item.childItems():
+                result = find(child)
+                if result is not None:
+                    return result
+        area = find(self.window.contentItem())
+        self.assertIsNotNone(area)
+        point = area.mapToScene(QPointF(area.width()/2, area.height()/2)).toPoint()
+        QTest.mousePress(self.window, Qt.LeftButton, Qt.NoModifier, point)
+        QTest.mouseMove(self.window, point + QPoint(0, 10), 20)
+        QTest.mouseMove(self.window, point + QPoint(0, 20), 20)
+        QTest.mouseRelease(self.window, Qt.LeftButton, Qt.NoModifier, point + QPoint(0, 20))
+        config = self.window.property("config").toVariant()
+        item = config["zones"]["right"]["segments"][0]
+        self.assertGreater(item["start"], 20)
+        self.assertEqual(item["end"] - item["start"], 50)
+
     def test_editor_keeps_selection_across_language_changes(self):
         self.window.resize(1024, 680)
         edge = self.window.findChild(QObject, "edgeChoice")

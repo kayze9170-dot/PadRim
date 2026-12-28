@@ -124,10 +124,14 @@ class FrameRouter:
         self.pending.clear()
 
     def expire(self):
-        self.swipe.expire(self.deadline)
+        update = self.swipe.expire(self.deadline)
+        if update:
+            self.pending.clear()
+            self.restore_slots.update(self.slots)
         self.deadline = self.swipe.deadline
         if self.deadline is None:
             self.flush()
+        return update
 
     def process(self, frame):
         previous = self.swipe.mode
@@ -157,7 +161,8 @@ class FrameRouter:
             if axes.get(e.ABS_MT_TRACKING_ID, -1) >= 0
         ]
         self.contacts = contacts
-        blocked = clicked or bool(self.keys & (MULTIPLE | BUTTONS))
+        multi = MULTIPLE - {e.BTN_TOOL_DOUBLETAP} if len(contacts) == 2 else MULTIPLE
+        blocked = clicked or bool(self.keys & (multi | BUTTONS))
         update = self.swipe.update(contacts, blocked)
         if previous == Mode.CONSUME or self.swipe.mode == Mode.CONSUME:
             self.restore_slots.update(self.slots)

@@ -11,6 +11,8 @@ from gui import Backend, save
 class Edges(TestCase):
     def setUp(self):
         self.zones = defaults()
+        for zone in self.zones.values():
+            zone["relative"] = False
         self.zones["top"]["action"] = "pause"
         axis = SimpleNamespace(min=0, max=100)
         self.swipe = EdgeSwipe(axis, axis, self.zones)
@@ -49,6 +51,37 @@ class Edges(TestCase):
         self.move(1, 30)
         self.assertIsNone(self.move(1, 60))
         self.assertEqual(self.swipe.mode, Mode.PASS)
+
+    def test_relative_motion_and_new_contact(self):
+        zone = self.zones["right"]
+        zone["relative"] = True
+        self.assertIsNone(self.move(99, 80))
+        self.assertEqual(action_for(zone, *self.move(99, 70))[1], "+10%")
+        self.assertEqual(action_for(zone, *self.move(99, 75))[1], "-5%")
+        self.swipe.update([], False)
+        self.assertIsNone(self.move(99, 30))
+        self.assertEqual(action_for(zone, *self.move(99, 20))[1], "+10%")
+
+    def test_relative_inverted_horizontal(self):
+        zone = self.zones["top"]
+        zone.update(action="brightness", relative=True, invert=True)
+        self.move(20, 1)
+        self.assertEqual(action_for(zone, *self.move(35, 1))[1], "-15%")
+        self.assertEqual(action_for(zone, *self.move(25, 1))[1], "+10%")
+
+    def test_relative_queue_preserves_motion(self):
+        from actions import Commands
+        commands = Commands(lambda message: None)
+        for value in ("+3%", "+4%", "-2%", "+1%"):
+            commands.submit("volume", value, True)
+        self.assertEqual([item[1] for item in commands.queue], ["+7%", "-2%", "+1%"])
+
+    def test_legacy_settings_keep_position(self):
+        from settings import validate
+        for zone in self.zones.values():
+            del zone["relative"]
+        data = validate(dict(zones=self.zones, exclusive=False))
+        self.assertTrue(all(not zone["relative"] for zone in data["zones"].values()))
 
     def test_step(self):
         zone = self.zones["left"]

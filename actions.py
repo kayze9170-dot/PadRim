@@ -7,6 +7,8 @@ from threading import Condition, Thread
 from collections import deque
 from time import monotonic
 
+from gesture import ANALOG
+
 
 def action_for(zone, direction, level):
     action = zone["action"]
@@ -17,11 +19,17 @@ def action_for(zone, direction, level):
         )
     if action == "pause":
         return "Пуск / пауза", "PlayPause"
-    title = "Громкость" if action == "volume" else "Яркость"
-    value = f"{level}%"
+    fixed = {"next": ("Следующий трек", "Next"), "previous": ("Предыдущий трек", "Previous"),
+             "mic": ("Микрофон", "ToggleMute")}
+    if action in fixed:
+        return fixed[action]
+    title = "Громкость" if action != "brightness" else "Яркость"
+    value = f"{level:+d}%" if zone.get("relative", False) and not zone["stepped"] else f"{level}%"
     if zone["stepped"]:
         sign = "+" if positive else "-"
         value = f"{sign}{zone['step']}%"
+    elif not zone.get("relative"):
+        value = f"{max(zone['minimum'], min(zone['maximum'], level))}%"
     return f"{title}  {value}", value
 
 
@@ -31,9 +39,40 @@ def run(*args):
     ).stdout
 
 
-def execute(action, value, runner=None):
+def bounded(value, current, bounds):
+    target = int(value.rstrip("%"))
+    if value.startswith(("+", "-")):
+        target += current
+    return max(bounds[0], min(bounds[1], target))
+
+
+def execute(action, value, runner=None, bounds=(0, 100)):
     invoke = runner or run
-    if action in ("tracks", "pause"):
+    if action == "mic":
+        invoke("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
+        return
+    if action == "appVolume":
+        pid = json.loads(invoke("hyprctl", "activewindow", "-j")).get("pid")
+        streams = json.loads(invoke("pactl", "-f", "json", "list", "sink-inputs"))
+        matching = [stream for stream in streams if pid and
+                    stream["properties"].get("application.process.id") == str(pid)]
+        if not matching:
+            raise RuntimeError("У активного окна нет звукового потока.")
+        for stream in matching:
+            channels = stream["volume"].values()
+            current = max(int(channel["value_percent"].rstrip("%")) for channel in channels)
+            target = bounded(value, current, bounds)
+            invoke("pactl", "set-sink-input-volume", str(stream["index"]), f"{target}%")
+        return
+    if bounds != (0, 100) and value.startswith(("+", "-")):
+        if action == "volume":
+            current = round(float(invoke("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").split()[1]) * 100)
+        else:
+            actual = int(invoke("brightnessctl", "-c", "backlight", "get"))
+            maximum = int(invoke("brightnessctl", "-c", "backlight", "max"))
+            current = round(100 * actual / maximum)
+        value = f"{bounded(value, current, bounds)}%"
+    if action in ("tracks", "pause", "next", "previous"):
         players = [
             line.split()[0]
             for line in invoke(
@@ -114,7 +153,15 @@ class Commands(Thread):
         self.closed = False
         self.process = None
 
-    def submit(self, action, value, continuous):
+    def gesture(self, swipe, update, control):
+        if update:
+            zone = swipe.active_zone
+            swipe.result, value = action_for(zone, *update)
+            if control:
+                continuous = zone["action"] in ANALOG and not zone["stepped"]
+                self.submit(zone["action"], value, continuous, (zone["minimum"], zone["maximum"]))
+
+    def submit(self, action, value, continuous, bounds=(0, 100)):
         with self.lock:
             if self.closed:
                 return
@@ -122,10 +169,16 @@ class Commands(Thread):
                 continuous
                 and self.queue
                 and self.queue[-1][0] == action
-                and self.queue[-1][2]
+                and self.queue[-1][2] and self.queue[-1][3] == bounds
             ):
-                self.queue.pop()
-            self.queue.append((action, value, continuous))
+                previous = self.queue[-1][1]
+                if value.startswith(("+", "-")):
+                    if previous.startswith(value[0]):
+                        self.queue.pop()
+                        value = f"{int(previous[:-1]) + int(value[:-1]):+d}%"
+                elif not previous.startswith(("+", "-")):
+                    self.queue.pop()
+            self.queue.append((action, value, continuous, bounds))
             self.lock.notify()
 
     def stop(self):
@@ -159,8 +212,8 @@ class Commands(Thread):
             with self.lock:
                 self.process = None
 
-    def perform(self, action, value):
-        execute(action, value, self.invoke)
+    def perform(self, action, value, bounds=(0, 100)):
+        execute(action, value, self.invoke, bounds)
         if not self.closed:
             show_level(action, value, self.invoke)
 
@@ -175,10 +228,10 @@ class Commands(Thread):
                 if delay > 0:
                     self.lock.wait(delay)
                     continue
-                action, value, continuous = self.queue.popleft()
+                action, value, continuous, bounds = self.queue.popleft()
             next_write = monotonic() + 1 / 30 if continuous else 0
             try:
-                self.perform(action, value)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                self.perform(action, value, bounds)
+            except (OSError, RuntimeError, ValueError, KeyError, ArithmeticError, subprocess.SubprocessError) as error:
                 if not self.closed:
                     self.report(str(error))

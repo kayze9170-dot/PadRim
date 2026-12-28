@@ -29,7 +29,7 @@ class WindowsInputTests(TestCase):
         self.reader.feed((1, [self.contact(4, 970, 420)], False))
         self.reader.feed((1, [self.contact(4, 970, 210)], False))
         self.assertTrue(self.reader.snapshot["active"])
-        self.assertEqual(self.reader.snapshot["result"], "Громкость  58%")
+        self.assertEqual(self.reader.snapshot["result"], "Громкость  +42%")
         self.reader.feed((0, [], False))
         self.assertFalse(self.reader.snapshot["active"])
         self.assertEqual(self.reader.snapshot["points"], [])

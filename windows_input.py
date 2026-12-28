@@ -10,7 +10,6 @@ from time import monotonic
 from PySide6.QtCore import QAbstractNativeEventFilter
 from PySide6.QtGui import QGuiApplication, QWindow
 
-from actions import action_for
 from gesture import EdgeSwipe, Mode
 from windows_actions import WindowsCommands
 
@@ -243,7 +242,7 @@ class WindowsReader:
 
     def tick(self):
         if self.swipe and self.swipe.deadline is not None and monotonic() >= self.swipe.deadline:
-            self.swipe.expire(monotonic())
+            self.commands.gesture(self.swipe, self.swipe.expire(monotonic()), self.control)
             self.publish()
 
     def feed(self, packet):
@@ -277,12 +276,7 @@ class WindowsReader:
             self.swipe.x_axis, self.swipe.y_axis = active[0][1]
         points = [point for point, _ in active]
         update = self.swipe.update(points, blocked or any(palm for _, _, palm in contacts))
-        if update:
-            zone = self.swipe.zones[self.swipe.edge]
-            self.swipe.result, value = action_for(zone, *update)
-            if self.control:
-                continuous = zone["action"] in ("volume", "brightness") and not zone["stepped"]
-                self.commands.submit(zone["action"], value, continuous)
+        self.commands.gesture(self.swipe, update, self.control)
         self.points = active
         self.publish()
 

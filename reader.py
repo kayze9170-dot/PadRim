@@ -7,7 +7,7 @@ from select import select
 from threading import Event, Thread
 from time import monotonic
 from evdev import InputDevice, ecodes as e
-from actions import Commands, action_for
+from actions import Commands
 from gesture import EdgeSwipe, Mode
 from padrim import touchpad_axes
 from touchpad import FrameRouter, relay, discover
@@ -140,7 +140,7 @@ class Reader(Thread):
                 return
             if not ready:
                 if router.deadline is not None and monotonic() >= router.deadline:
-                    router.expire()
+                    self.commands.gesture(swipe, router.expire(), self.control)
                     if self.monitor:
                         self.publish(router)
                 continue
@@ -154,14 +154,6 @@ class Reader(Thread):
                 elif event.code == e.SYN_REPORT:
                     update = router.process(frame)
                     frame = []
-                    if update:
-                        zone = swipe.zones[swipe.edge]
-                        swipe.result, value = action_for(zone, *update)
-                        if self.control:
-                            continuous = (
-                                zone["action"] in ("volume", "brightness")
-                                and not zone["stepped"]
-                            )
-                            self.commands.submit(zone["action"], value, continuous)
+                    self.commands.gesture(swipe, update, self.control)
                     if self.monitor:
                         self.publish(router)
