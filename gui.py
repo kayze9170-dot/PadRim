@@ -8,7 +8,10 @@ from pathlib import Path
 from threading import Thread
 from tempfile import NamedTemporaryFile
 
-from PySide6.QtCore import QLockFile, QObject, QSettings, Qt, QTimer, Signal, Slot, qInstallMessageHandler
+from PySide6.QtCore import (
+    QLockFile, QMetaObject, QObject, QSettings, Qt, QTimer, Signal, Slot,
+    qInstallMessageHandler,
+)
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -18,6 +21,12 @@ from settings import CONFIG, validate
 
 WINDOWS = sys.platform == "win32"
 if WINDOWS:
+    from hashlib import sha256
+
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+    import windows_startup
     from windows_input import WindowsInput
 else:
     import fcntl
@@ -33,12 +42,19 @@ THEME = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
 THEME_PREFERENCES = ("system", "light", "dark")
 
 
-def save(data):
+def save(data, configure=None):
     validate(data)
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=CONFIG.parent, delete=False) as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    Path(f.name).replace(CONFIG)
+    file = NamedTemporaryFile("w", dir=CONFIG.parent, delete=False)
+    staged = Path(file.name)
+    try:
+        with file:
+            json.dump(data, file, indent=2, ensure_ascii=False)
+        if configure is not None:
+            configure()
+        staged.replace(CONFIG)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def palette():
@@ -68,6 +84,9 @@ class Backend(QObject):
         self.devices = []
         self.pending = None
         self.windows_input = WindowsInput() if WINDOWS else None
+        self.background_settings = None
+        self.background_retry = QTimer(self, interval=2000)
+        self.background_retry.timeout.connect(self.connect_background_reader)
         self.ui_settings = QSettings(
             str(CONFIG.with_name("ui.ini")), QSettings.Format.IniFormat, self
         )
@@ -140,7 +159,55 @@ class Backend(QObject):
 
     @Slot(result=bool)
     def startupEnabled(self):
-        return not WINDOWS and autostart.enabled()
+        try:
+            return windows_startup.enabled() if WINDOWS else autostart.enabled()
+        except OSError:
+            return False
+
+    def background_enabled(self):
+        enabled = self.load().get("background")
+        return (not WINDOWS and self.startupEnabled()) if enabled is None else enabled
+
+    @Slot(result=bool)
+    def keepRunning(self):
+        if not WINDOWS or "--smoke-test" in sys.argv:
+            return False
+        settings = self.load()
+        if not settings.get("background"):
+            return False
+        self.enter_background(settings)
+        return True
+
+    def enter_background(self, settings):
+        self.close()
+        self.background_settings = settings
+        self.connect_background_reader()
+        self.background_retry.start()
+
+    def leave_background(self):
+        self.background_retry.stop()
+        self.background_settings = None
+
+    def connect_background_reader(self):
+        if self.pending or (self.reader and not self.reader.stop_event.is_set()):
+            return
+        settings = self.background_settings
+        identity = settings.get("identity")
+        if not identity:
+            return
+        pads = [pad for pad in self.windows_input.discover() if pad.identity == identity]
+        if len(pads) == 1:
+            self.pending = pads[0], settings, True
+
+    def configure_startup(self, wanted, data):
+        background = data.get("background", False)
+        if WINDOWS:
+            if (wanted or background) and not data.get("identity"):
+                raise ValueError("Выберите тачпад.")
+            if wanted or self.startupEnabled():
+                windows_startup.configure(wanted)
+        elif wanted or background or self.background_enabled() or self.startupEnabled():
+            autostart.configure(wanted, data, background=background)
 
     @Slot(str, bool)
     def apply(self, settings, wanted):
@@ -152,9 +219,7 @@ class Backend(QObject):
             message = ""
             try:
                 data = validate(json.loads(settings))
-                if not WINDOWS and (wanted or autostart.enabled()):
-                    autostart.configure(wanted, data)
-                save(data)
+                save(data, lambda: self.configure_startup(wanted, data))
             except (
                 OSError,
                 ValueError,
@@ -225,12 +290,16 @@ class Backend(QObject):
             error = self.reader.error
             lost = self.reader.lost
             self.reader = None
+            if self.background_settings is not None:
+                return
             if lost:
                 self.disconnected.emit()
             self.state.emit(False, error)
             return
         if WINDOWS:
             self.reader.tick()
+        if self.background_settings is not None:
+            return
         state = self.reader.connected, self.reader.error
         if state != self.last_state:
             self.last_state = state
@@ -250,36 +319,49 @@ def main():
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     if "--smoke-test" in sys.argv and sys.stderr is not None:
         qInstallMessageHandler(lambda _level, _context, message: print(message, file=sys.stderr))
-    app = QGuiApplication(sys.argv)
+    app = QApplication(sys.argv) if WINDOWS else QGuiApplication(sys.argv)
     app.setApplicationName("PadRim")
     if not WINDOWS:
         app.setDesktopFileName("padrim")
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "assets" / "padrim.png")))
-    backend = Backend()
-    engine = QQmlApplicationEngine()
-    engine.setInitialProperties({"backend": backend})
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", str(CONFIG.parent)))
     runtime.mkdir(parents=True, exist_ok=True)
     if WINDOWS:
         lock = QLockFile(str(runtime / "padrim-win.lock"))
+        server_name = "PadRim-" + sha256(str(runtime).casefold().encode()).hexdigest()[:24]
         if not lock.tryLock(0):
+            if "--background" not in sys.argv and "--smoke-test" not in sys.argv:
+                socket = QLocalSocket()
+                socket.connectToServer(server_name)
+                socket.waitForConnected(1000)
             return 0
-        return run_window(app, engine, backend)
+        server = QLocalServer()
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        server.listen(server_name)
+        return run_window(app, server)
     with (runtime / "padrim-window.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
-        if autostart.managed():
+        if "--smoke-test" in sys.argv:
+            return run_window(app)
+        backend = Backend()
+        if autostart.managed() and (backend.startupEnabled() or backend.background_enabled()):
             autostart.systemctl("stop", autostart.UNIT.name)
         try:
-            return run_window(app, engine, backend)
+            return run_window(app, backend=backend)
         finally:
-            if autostart.enabled():
+            if autostart.managed() and backend.background_enabled():
                 autostart.systemctl("start", autostart.UNIT.name)
 
 
-def run_window(app, engine, backend):
+def run_window(app, server=None, backend=None):
+    if backend is None:
+        backend = Backend()
+    hidden = WINDOWS and "--background" in sys.argv and "--smoke-test" not in sys.argv
+    engine = QQmlApplicationEngine()
+    engine.setInitialProperties({"backend": backend, "startHidden": hidden})
     try:
         engine.load(str(Path(__file__).with_name("Main.qml")))
         if not engine.rootObjects():
@@ -291,9 +373,16 @@ def run_window(app, engine, backend):
             if not icon.isNull():
                 window.setIcon(icon)
                 app.setWindowIcon(icon)
+                if tray is not None:
+                    tray.setIcon(icon)
 
+        tray = None
+        if server is not None:
+            tray = windows_tray(app, window, backend, server)
         window.brandIconChanged.connect(update_window_icon)
         update_window_icon()
+        if hidden:
+            backend.enter_background(backend.load())
         if "--smoke-test" in sys.argv:
             if window.icon().isNull():
                 print("PadRim could not load its application icon.", file=sys.stderr)
@@ -309,6 +398,47 @@ def run_window(app, engine, backend):
             backend.reader.join()
         if backend.save_thread:
             backend.save_thread.join()
+
+
+def windows_tray(app, window, backend, server):
+    tray = QSystemTrayIcon(app.windowIcon(), app)
+    tray.setToolTip("PadRim")
+    menu = QMenu()
+
+    def show_window():
+        if not window.isVisible():
+            backend.leave_background()
+            QMetaObject.invokeMethod(window, "resumeDiagnostics")
+            window.show()
+        elif window.visibility() == window.Visibility.Minimized:
+            window.showNormal()
+        window.raise_()
+        window.requestActivate()
+
+    def handle_connections():
+        while server.hasPendingConnections():
+            connection = server.nextPendingConnection()
+            connection.disconnectFromServer()
+            connection.deleteLater()
+        show_window()
+
+    open_action = menu.addAction("Открыть PadRim", show_window)
+    exit_action = menu.addAction("Выход", lambda: app.exit(0))
+
+    def translate_menu():
+        english = backend.loadLanguage() == "en"
+        open_action.setText("Open PadRim" if english else "Открыть PadRim")
+        exit_action.setText("Exit" if english else "Выход")
+
+    menu.aboutToShow.connect(translate_menu)
+    tray.setContextMenu(menu)
+    tray.activated.connect(
+        lambda reason: show_window() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+    )
+    server.newConnection.connect(handle_connections)
+    tray.menu = menu
+    tray.show()
+    return tray
 
 
 if __name__ == "__main__":

@@ -13,7 +13,11 @@ else:
 
 def validate(data):
     zones = data["zones"]
-    if set(zones) != set(EDGES) or type(data["exclusive"]) is not bool:
+    if (
+        set(zones) != set(EDGES)
+        or type(data["exclusive"]) is not bool
+        or type(data.get("background", False)) is not bool
+    ):
         raise ValueError
     for zone in zones.values():
         zone.setdefault("segments", [])

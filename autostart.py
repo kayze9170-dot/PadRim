@@ -89,11 +89,11 @@ def access(args, reason):
         )
 
 
-def configure(wanted, settings):
+def configure(wanted, settings, *, background=False):
     if UNIT.exists() and not managed():
         raise RuntimeError("Уже существует сторонняя служба padrim.service.")
     rule = rule_path(os.getuid())
-    if not wanted:
+    if not (wanted or background):
         if rule.exists():
             access(["remove"], "PadRim удалит правило доступа к тачпаду при входе")
         if managed():
@@ -120,4 +120,4 @@ def configure(wanted, settings):
         tmp.write(unit_text())
     Path(tmp.name).replace(UNIT)
     systemctl("daemon-reload")
-    systemctl("enable", UNIT.name)
+    systemctl("enable" if wanted else "disable", UNIT.name)

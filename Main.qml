@@ -11,7 +11,8 @@ ApplicationWindow {
     minimumWidth: 680
     minimumHeight: 500
     title: "PadRim"
-    visible: true
+    property bool startHidden: false
+    visible: !startHidden
     property var systemTheme: ({})
     property string themePreference: "system"
     property bool english: false
@@ -82,10 +83,17 @@ ApplicationWindow {
     property bool online: false
     property bool dirty: false
     property bool autoStart: false
+    property bool runInBackground: false
     property bool saving: false
     property var pendingSave
     onClosing: event => {
-        event.accepted = !saving;
+        if (saving) {
+            event.accepted = false;
+        } else if (backend.keepRunning()) {
+            event.accepted = false;
+            debounce.stop();
+            hide();
+        }
     }
     property string errorText: ""
     property string saveError: ""
@@ -142,6 +150,10 @@ ApplicationWindow {
             control = false;
         deviceIndex = next;
         restart();
+    }
+    function resumeDiagnostics() {
+        control = false;
+        scan(deviceIndex < 0);
     }
     function edit(key, value) {
         let copy = JSON.parse(JSON.stringify(config));
@@ -212,7 +224,8 @@ ApplicationWindow {
         saveError = "";
         pendingSave = Object.assign({}, config, {
             path: devices[deviceIndex]?.path || config.path || "",
-            identity: devices[deviceIndex]?.identity || config.identity || ""
+            identity: devices[deviceIndex]?.identity || config.identity || "",
+            background: runInBackground
         });
         feedback.stop();
         saving = true;
@@ -225,8 +238,11 @@ ApplicationWindow {
         backend.refresh_theme();
         config = backend.load();
         autoStart = backend.startupEnabled();
+        runInBackground = config.background === undefined
+            ? backend.supportsLinuxOptions() && autoStart : config.background;
         notice = config.warning || "";
-        scan(true);
+        if (!startHidden)
+            scan(true);
     }
     Timer {
         id: feedback
@@ -256,7 +272,7 @@ ApplicationWindow {
             }
             win.config = win.pendingSave;
             win.dirty = false;
-            win.notice = enabled ? "После закрытия — в фоне" : "Настройки сохранены";
+            win.notice = "Настройки сохранены";
             feedback.restart();
             if (!win.online)
                 win.scan();
@@ -1634,7 +1650,6 @@ ApplicationWindow {
                             }
                         }
                         Divider {
-                            visible: win.backend.supportsLinuxOptions()
                         }
                         Toggle {
                             visible: win.backend.supportsLinuxOptions()
@@ -1651,26 +1666,40 @@ ApplicationWindow {
                             ToolTip.text: win.tr("Экспериментальная функция · только в режиме управления")
                         }
                         Toggle {
-                            visible: win.backend.supportsLinuxOptions()
-
+                            objectName: "autoStartToggle"
                             text: win.tr("Автозапуск")
                             endAligned: true
+                            enabled: !win.saving
                             checked: win.autoStart
                             onClicked: {
                                 win.autoStart = checked;
                                 win.dirty = true;
-                                win.notice = checked ? "При входе без окна" : "Запуск вручную";
+                                win.notice = "";
                             }
                             ToolTip.visible: hovered || visualFocus
-                            ToolTip.text: win.tr("После «Применить» жесты работают при входе и после закрытия окна.\nДля правила доступа к тачпаду потребуется подтверждение администратора.")
+                            ToolTip.text: win.tr("Включает жесты при входе в систему.")
+                        }
+                        Toggle {
+                            objectName: "backgroundToggle"
+                            text: win.tr("Работать в фоне")
+                            endAligned: true
+                            enabled: !win.saving
+                            checked: win.runInBackground
+                            onClicked: {
+                                win.runInBackground = checked;
+                                win.dirty = true;
+                                win.notice = "";
+                            }
+                            ToolTip.visible: hovered || visualFocus
+                            ToolTip.text: win.tr("Жесты продолжают работать после закрытия окна.")
                         }
 
                         Hint {
-                            visible: win.backend.supportsLinuxOptions()
+                            visible: win.backend.supportsLinuxOptions() && (win.autoStart || win.runInBackground)
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             elide: Text.ElideNone
-                            text: win.tr("После «Применить» жесты работают при входе и после закрытия окна.\nДля правила доступа к тачпаду потребуется подтверждение администратора.")
+                            text: win.tr("Для доступа к тачпаду в фоне может потребоваться подтверждение администратора.")
                         }
                     }
                 }

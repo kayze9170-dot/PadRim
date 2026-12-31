@@ -40,3 +40,19 @@ Name: "{autodesktop}\PadRim"; Filename: "{app}\PadRim.exe"; WorkingDir: "{app}";
 
 [Run]
 Filename: "{app}\PadRim.exe"; Description: "{cm:LaunchProgram,PadRim}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  RunKey, Command, Executable: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
+    Executable := ExpandConstant('{app}\PadRim.exe');
+    if RegQueryStringValue(HKCU, RunKey, 'PadRim', Command) then
+      if (CompareText(Command, Executable + ' --background') = 0) or
+         (CompareText(Command, '"' + Executable + '" --background') = 0) then
+        RegDeleteValue(HKCU, RunKey, 'PadRim');
+  end;
+end;

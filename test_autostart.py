@@ -61,6 +61,15 @@ class AutostartTests(unittest.TestCase):
         self.assertFalse(self.unit.exists())
         ctl.assert_not_called()
 
+    @patch("autostart.systemctl")
+    @patch("autostart.access")
+    def test_background_only_installs_service_without_enabling_login(self, access, ctl):
+        autostart.configure(False, self.config, background=True)
+        self.assertTrue(autostart.managed())
+        self.assertFalse(autostart.enabled())
+        access.assert_called_once()
+        ctl.assert_called_with("disable", "padrim.service")
+
     @patch("background.discover")
     def test_no_fallback(self, discover):
         discover.return_value = [Pad(self.node, "Other", "new", "instance")]

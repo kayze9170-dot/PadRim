@@ -148,6 +148,9 @@ class WindowTests(TestCase):
         )
 
     def setUp(self):
+        startup = patch("gui.autostart.enabled", return_value=False)
+        startup.start()
+        self.addCleanup(startup.stop)
         self.backend = Preview()
         self.engine = QQmlApplicationEngine()
         self.engine.setInitialProperties({"backend": self.backend})
@@ -240,6 +243,25 @@ class WindowTests(TestCase):
                 self.assertTrue(self.window.property("dirty"))
                 self.assertEqual(action.property("currentIndex"), 0)
                 self.assertEqual(json.loads(config.read_text())["zones"]["top"]["action"], "volume")
+
+    def test_background_can_be_saved_without_enabling_autostart(self):
+        self.window.setProperty("page", 3)
+        with (
+            TemporaryDirectory() as directory,
+            patch("gui.CONFIG", Path(directory) / "config.json") as config,
+            patch("gui.autostart.configure") as configure,
+        ):
+            self.window.findChild(QObject, "backgroundToggle").click()
+            self.assertFalse(self.window.findChild(QObject, "autoStartToggle").property("checked"))
+            QMetaObject.invokeMethod(self.window, "apply")
+            for _ in range(100):
+                QTest.qWait(10)
+                if not self.window.property("saving"):
+                    break
+            self.assertFalse(self.window.property("dirty"))
+            data = json.loads(config.read_text())
+            self.assertTrue(data["background"])
+            configure.assert_called_once_with(False, data, background=True)
 
     def test_refresh_does_not_transfer_control(self):
         for identity in ("A", "B"):

@@ -64,7 +64,6 @@ ENGLISH = {
     "Пуск / пауза": "Play / pause",
     "Ожидание касания": "Waiting for touch",
     "Сохранение…": "Saving…",
-    "После закрытия — в фоне": "Runs in the background after closing",
     "Настройки сохранены": "Settings saved",
     "Устройство недоступно": "Device unavailable",
     "Подключение…": "Connecting…",
@@ -90,10 +89,11 @@ ENGLISH = {
     "Подавлять курсор": "Suppress cursor",
     "Экспериментальная функция · только в режиме управления": "Experimental · Controls mode only",
     "Автозапуск": "Start at login",
-    "При входе без окна": "Runs in the background at login",
-    "Запуск вручную": "Manual launch",
-    "После «Применить» жесты работают при входе и после закрытия окна.\nДля правила доступа к тачпаду потребуется подтверждение администратора.":
-        "Apply to enable gestures at login and after closing the window.\nThe touchpad access rule needs administrator approval.",
+    "Работать в фоне": "Keep running in the background",
+    "Включает жесты при входе в систему.": "Enables gestures when you sign in.",
+    "Жесты продолжают работать после закрытия окна.": "Gestures stay active when you close the window.",
+    "Для доступа к тачпаду в фоне может потребоваться подтверждение администратора.":
+        "Background access to the touchpad may require administrator approval.",
     "Есть изменения": "Unsaved changes",
     "Сбросить": "Reset",
     "Применить": "Apply",
